@@ -1,0 +1,992 @@
+//! The window: a toolbar, the program editor on the left, and on the right the circuit drawn as it
+//! is typed and the outcomes of the last run.
+//!
+//! The model (the program, its compilation, the run on its own thread, the diagram's layout) is in
+//! [`crate::lab`] and [`crate::diagram`] and tested there. This module only paints it, with egui,
+//! an immediate-mode toolkit: every frame, `LabApp`'s `ui` describes the whole window again
+//! from the current state, and egui works out what changed.
+//!
+//! # How the diagram is drawn
+//!
+//! Each wire is a horizontal line: single for a qubit, double for a classical bit. Each column is
+//! as wide as its widest glyph, so a long label (`Ry(2π/3)`, `wait 200 ns`) widens its own column
+//! only ([`column_centres`]). Joining lines are drawn first, and boxes on top with an opaque fill,
+//! so a line passes behind a box instead of through its label. A condition is a double line from
+//! its bit's wire to the glyph, with a filled dot on the bit for "reads 1" and a hollow one for
+//! "reads 0". A custom gate is a tall box from its highest wire to its lowest, its name in the
+//! middle and each of its qubits' parameter names at the left edge, on that qubit's wire.
+//!
+//! # Hiding comments
+//!
+//! The editor can show the program without its comments ([`without_comments`]), to read the code
+//! alone. That view is read only: the program is still the text with its comments, and an edit
+//! made where the comments cannot be seen would have no place to go back to.
+
+use std::time::Duration;
+
+use eframe::egui;
+
+use crate::constants::{
+    BARRIER_DASH_PX, BARRIER_GAP_PX, BAR_WIDTH_PX, BOX_HEIGHT_PX, BOX_PADDING_PX, BOX_ROUNDING_PX,
+    CHANGE_TOLERANCE, CLASSICAL_HALF_GAP_PX, COLUMN_GAP_PX, COLUMN_MIN_PX, CROSS_HALF_PX,
+    DIAGRAM_MAX_HEIGHT_PX, DOT_RADIUS_PX, EDITOR_ROWS, EDITOR_WIDTH_PX, FONT_PX, LABEL_WIDTH_PX,
+    LINE_WIDTH_PX, MAX_SHOTS, RUN_POLL_INTERVAL_S, SELECTION_OPACITY, STEP_BAR_WIDTH_PX,
+    TARGET_RADIUS_PX, WIRE_NOTE_FONT_PX, WIRE_SPACING_PX,
+};
+use crate::constants::{SHOR_DEFAULT_A, SHOR_DEFAULT_N};
+use crate::device::DevicePreset;
+use crate::diagram::{angle_label, Diagram, Glyph, Item, Mark};
+use crate::examples::Example;
+use crate::lab::{EngineChoice, Lab, OutcomeRow, Report};
+use crate::shor::{check_inputs, readings};
+use crate::steps::Snapshot;
+
+/// The centre of each column, from the left edge of the diagram, and the diagram's total width:
+/// the wire labels take `label_width`, then each column takes its width (at least `min_width`)
+/// plus `gap`.
+pub fn column_centres(
+    widths: &[f32],
+    label_width: f32,
+    min_width: f32,
+    gap: f32,
+) -> (Vec<f32>, f32) {
+    let mut x = label_width;
+    let centres = widths
+        .iter()
+        .map(|&w| {
+            let w = w.max(min_width);
+            let centre = x + gap / 2.0 + w / 2.0;
+            x += w + gap;
+            centre
+        })
+        .collect();
+    (centres, x)
+}
+
+/// The boundaries between columns, from the left edge of the diagram: `widths.len() + 1` of them,
+/// laid out as in [`column_centres`]. Boundary `k` is where snapshot `k` sits (`crate::steps`):
+/// after column `k − 1`, before column `k`.
+pub fn column_edges(widths: &[f32], label_width: f32, min_width: f32, gap: f32) -> Vec<f32> {
+    let mut edges = vec![label_width];
+    for &w in widths {
+        let last = edges[edges.len() - 1];
+        edges.push(last + w.max(min_width) + gap);
+    }
+    edges
+}
+
+/// The column under `x`, given the boundaries from [`column_edges`]; `None` outside every column.
+pub fn column_at(x: f32, edges: &[f32]) -> Option<usize> {
+    edges
+        .windows(2)
+        .position(|pair| pair[0] <= x && x < pair[1])
+}
+
+/// One line saying what a column does: each instruction in it, joined by commas, such as
+/// `H on a, when m0: X on c`.
+pub fn step_description(diagram: &Diagram, column: usize) -> String {
+    let wire = |w: usize| diagram.wires.get(w).map_or("?", String::as_str);
+    let parts: Vec<String> = diagram
+        .items
+        .iter()
+        .filter(|item| item.column == column)
+        .map(|item| {
+            let action = match &item.glyph {
+                Glyph::Box { wire: w, label } => format!("{label} on {}", wire(*w)),
+                Glyph::Pair { first, second } => {
+                    let (a, b) = (wire(first.0), wire(second.0));
+                    match (&first.1, &second.1) {
+                        (Mark::Dot, Mark::Target) => format!("CNOT {a} → {b}"),
+                        (Mark::Dot, Mark::Dot) => format!("CZ {a}, {b}"),
+                        (Mark::Cross, Mark::Cross) => format!("SWAP {a}, {b}"),
+                        (Mark::Dot, Mark::Labelled(label)) => {
+                            format!("controlled {label} {a} → {b}")
+                        }
+                        _ => format!("two-qubit gate on {a}, {b}"),
+                    }
+                }
+                Glyph::Measure { qubit, bit } => {
+                    format!("measure {} → {}", wire(*qubit), wire(*bit))
+                }
+                Glyph::Barrier { wires } => {
+                    let names: Vec<&str> = wires.iter().map(|&w| wire(w)).collect();
+                    format!("sync {}", names.join(", "))
+                }
+                Glyph::Custom { label, wires } => {
+                    let names: Vec<&str> = wires.iter().map(|(w, _)| wire(*w)).collect();
+                    format!("{label} on {}", names.join(", "))
+                }
+            };
+            if item.condition.is_empty() {
+                action
+            } else {
+                let terms: Vec<String> = item
+                    .condition
+                    .iter()
+                    .map(|&(bit, value)| {
+                        if value {
+                            wire(bit).to_string()
+                        } else {
+                            format!("!{}", wire(bit))
+                        }
+                    })
+                    .collect();
+                format!("when {}: {action}", terms.join(" and "))
+            }
+        })
+        .collect();
+    parts.join(", ")
+}
+
+/// The program without its comments, for reading the code alone.
+///
+/// In the language `#` always starts a comment that runs to the end of the line (there are no
+/// strings for a `#` to hide in), so each line is cut at its first `#`. A line that was only a
+/// comment is dropped, so a block of explanation leaves no hole. Of the blank lines left, a run
+/// becomes one, which keeps the program's paragraphs apart, and none are kept at the start or
+/// the end.
+pub fn without_comments(source: &str) -> String {
+    let mut lines: Vec<&str> = Vec::new();
+    for line in source.lines() {
+        let (code, comment) = match line.find('#') {
+            Some(at) => (&line[..at], true),
+            None => (line, false),
+        };
+        let code = code.trim_end();
+        if code.is_empty() && (comment || lines.last().is_none_or(|last| last.is_empty())) {
+            continue;
+        }
+        lines.push(code);
+    }
+    while lines.last().is_some_and(|last| last.is_empty()) {
+        lines.pop();
+    }
+    lines.join("\n")
+}
+
+/// How a row's probability is written: `0.4783`, or `0.4783 ± 0.0035` with a standard error.
+pub fn probability_text(row: &OutcomeRow) -> String {
+    if row.standard_error > 0.0 {
+        format!("{:.4} ± {:.4}", row.probability, row.standard_error)
+    } else {
+        format!("{:.4}", row.probability)
+    }
+}
+
+/// The app: the lab's state, painted every frame.
+#[derive(Debug)]
+pub struct LabApp {
+    /// The model.
+    pub lab: Lab,
+    /// Whether each qubit's P(1) is written on its wire between the columns.
+    pub wire_notes: bool,
+    /// Whether the editor shows the program without its comments, read only.
+    pub hide_comments: bool,
+    /// The number Shor's post-processing factors.
+    pub shor_n: u64,
+    /// The base Shor's post-processing assumes the circuit used.
+    pub shor_a: u64,
+    /// Set when the Shor example is loaded, so its panel opens once.
+    shor_reveal: bool,
+}
+
+impl Default for LabApp {
+    fn default() -> Self {
+        LabApp {
+            lab: Lab::default(),
+            wire_notes: false,
+            hide_comments: false,
+            shor_n: SHOR_DEFAULT_N,
+            shor_a: SHOR_DEFAULT_A,
+            shor_reveal: false,
+        }
+    }
+}
+
+impl eframe::App for LabApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.lab.busy() {
+            self.lab.poll();
+            // egui repaints on input only; ask again soon so the result appears when it is ready.
+            ctx.request_repaint_after(Duration::from_secs_f64(RUN_POLL_INTERVAL_S));
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let lab = &mut self.lab;
+        let loaded = egui::Panel::top("toolbar")
+            .show(ui, |ui| toolbar(ui, lab))
+            .inner;
+        if loaded == Some(Example::Shor15) {
+            (self.shor_n, self.shor_a, self.shor_reveal) = (SHOR_DEFAULT_N, SHOR_DEFAULT_A, true);
+        }
+        let (shor_n, shor_a, shor_reveal) =
+            (&mut self.shor_n, &mut self.shor_a, &mut self.shor_reveal);
+        let hide_comments = &mut self.hide_comments;
+        egui::Panel::left("editor")
+            .default_size(EDITOR_WIDTH_PX)
+            .resizable(true)
+            .show(ui, |ui| editor(ui, lab, hide_comments));
+        let wire_notes = &mut self.wire_notes;
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.label(egui::RichText::new("Circuit").strong());
+            let Some(diagram) = lab.diagram() else {
+                ui.weak("Write a program to see its circuit.");
+                return;
+            };
+            // Snapshots that belong to this diagram: one per boundary between columns.
+            let snapshots = match lab.steps() {
+                Some(Ok(all)) if all.len() == diagram.columns + 1 => Some(all.as_slice()),
+                _ => None,
+            };
+            let clicked = egui::ScrollArea::both()
+                .id_salt("diagram")
+                .max_height(DIAGRAM_MAX_HEIGHT_PX)
+                .show(ui, |ui| {
+                    let notes = snapshots.filter(|_| *wire_notes);
+                    paint_diagram(ui, diagram, lab.selected_step(), notes)
+                })
+                .inner;
+            ui.separator();
+            let mut select = clicked.map(Some);
+            egui::ScrollArea::vertical()
+                .id_salt("results")
+                .show(ui, |ui| {
+                    step_controls(ui, lab, diagram, wire_notes, &mut select);
+                    if let Some(step) = lab.selected_step() {
+                        step_panel(ui, lab, diagram, snapshots, step);
+                    }
+                    ui.separator();
+                    results(ui, lab);
+                    if let Some(Ok(report)) = lab.result() {
+                        ui.separator();
+                        shor_panel(ui, report, shor_n, shor_a, shor_reveal);
+                    }
+                });
+            if let Some(step) = select {
+                lab.select_step(step);
+            }
+        });
+    }
+}
+
+/// The row of controls: examples, device, engine, shots, and Run. Returns the example loaded, if
+/// one was.
+fn toolbar(ui: &mut egui::Ui, lab: &mut Lab) -> Option<Example> {
+    let mut chosen = None;
+    ui.horizontal(|ui| {
+        egui::ComboBox::from_id_salt("example")
+            .selected_text("Load an example")
+            .show_ui(ui, |ui| {
+                for example in Example::ALL {
+                    if ui.selectable_label(false, example.name()).clicked() {
+                        chosen = Some(example);
+                    }
+                }
+            })
+            .response
+            .on_hover_text("Replaces the program in the editor.");
+        if let Some(example) = chosen {
+            lab.set_source(example.source().to_string());
+        }
+        let mut device = lab.device();
+        egui::ComboBox::from_id_salt("device")
+            .selected_text(device.name())
+            .show_ui(ui, |ui| {
+                for preset in DevicePreset::ALL {
+                    ui.selectable_value(&mut device, preset, preset.name())
+                        .on_hover_text(preset.description());
+                }
+            });
+        lab.set_device(device);
+        let mut engine = lab.engine();
+        egui::ComboBox::from_id_salt("engine")
+            .selected_text(engine.name())
+            .show_ui(ui, |ui| {
+                for choice in EngineChoice::ALL {
+                    ui.selectable_value(&mut engine, choice, choice.name())
+                        .on_hover_text(choice.description());
+                }
+            });
+        lab.set_engine(engine);
+        if engine == EngineChoice::Trajectories {
+            let mut shots = lab.shots();
+            ui.add(
+                egui::Slider::new(&mut shots, 1..=MAX_SHOTS)
+                    .logarithmic(true)
+                    .text("shots"),
+            );
+            lab.set_shots(shots);
+        }
+        ui.separator();
+        if ui
+            .add_enabled(lab.can_run(), egui::Button::new("▶ Run"))
+            .clicked()
+        {
+            lab.run();
+        }
+        if lab.running() {
+            ui.add(egui::Spinner::new());
+        }
+    });
+    chosen
+}
+
+/// The program editor and, under it, whether the program compiles. With `hide_comments`, it shows
+/// the program without its comments ([`without_comments`]), read only: an edit there could not be
+/// put back between comments it cannot see.
+fn editor(ui: &mut egui::Ui, lab: &mut Lab, hide_comments: &mut bool) {
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("Program").strong());
+        ui.checkbox(hide_comments, "Hide comments")
+            .on_hover_text("Show the code alone. Read only until unticked.");
+    });
+    let mut text = lab.source().to_string();
+    let stripped = without_comments(&text);
+    egui::ScrollArea::vertical()
+        .id_salt("editor")
+        .max_height(ui.available_height() - 3.0 * WIRE_SPACING_PX)
+        .show(ui, |ui| {
+            // A `&str` is a text buffer egui can show but not change.
+            let buffer: &mut dyn egui::TextBuffer = if *hide_comments {
+                &mut stripped.as_str()
+            } else {
+                &mut text
+            };
+            ui.add(
+                egui::TextEdit::multiline(buffer)
+                    .code_editor()
+                    .desired_rows(EDITOR_ROWS)
+                    .desired_width(f32::INFINITY),
+            );
+        });
+    lab.set_source(text);
+    match lab.error() {
+        Some(error) => {
+            ui.colored_label(ui.visuals().error_fg_color, error.to_string());
+            if lab.diagram().is_some() {
+                ui.weak("The circuit shows the last version that compiled.");
+            }
+        }
+        None => {
+            ui.weak("Compiles.");
+        }
+    }
+}
+
+/// The row that picks a step: ◀ ▶, which column, and the wire notes' switch. A new selection goes
+/// into `select` (`Some(None)` to clear it), applied once the diagram is no longer borrowed.
+fn step_controls(
+    ui: &mut egui::Ui,
+    lab: &Lab,
+    diagram: &Diagram,
+    wire_notes: &mut bool,
+    select: &mut Option<Option<usize>>,
+) {
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("Steps").strong());
+        let columns = diagram.columns;
+        let current = lab.selected_step();
+        let back = current.map_or(columns > 0, |s| s > 0);
+        if ui.add_enabled(back, egui::Button::new("◀")).clicked() {
+            *select = Some(Some(current.map_or(columns.saturating_sub(1), |s| s - 1)));
+        }
+        let forward = current.map_or(columns > 0, |s| s + 1 < columns);
+        if ui.add_enabled(forward, egui::Button::new("▶")).clicked() {
+            *select = Some(Some(current.map_or(0, |s| s + 1)));
+        }
+        match current {
+            Some(step) => {
+                ui.label(format!(
+                    "column {} of {columns}: {}",
+                    step + 1,
+                    step_description(diagram, step)
+                ));
+                if ui
+                    .small_button("✕")
+                    .on_hover_text("Clear the selection")
+                    .clicked()
+                {
+                    *select = Some(None);
+                }
+            }
+            None => {
+                ui.weak("Click a column of the circuit to see the state before and after it.");
+            }
+        }
+        ui.checkbox(wire_notes, "P(1) on the wires")
+            .on_hover_text("Write each qubit's probability of reading 1 between the columns.");
+        if lab.working_out_steps() {
+            ui.add(egui::Spinner::new());
+        }
+    });
+}
+
+/// The state before and after the selected step, side by side, with what changed highlighted.
+fn step_panel(
+    ui: &mut egui::Ui,
+    lab: &Lab,
+    diagram: &Diagram,
+    snapshots: Option<&[Snapshot]>,
+    step: usize,
+) {
+    let all = match (snapshots, lab.steps()) {
+        (Some(all), _) => all,
+        (None, Some(Err(message))) => {
+            ui.weak(message);
+            return;
+        }
+        (None, _) => {
+            ui.weak("Working out the states…");
+            return;
+        }
+    };
+    let (before, after) = (&all[step], &all[step + 1]);
+    ui.weak(format!(
+        "The register as the exact engine sees it, averaged over measurement outcomes, on the {}.",
+        lab.device().name().to_lowercase()
+    ));
+    ui.columns(2, |columns| {
+        snapshot_view(&mut columns[0], "Before", diagram, before, None);
+        snapshot_view(&mut columns[1], "After", diagram, after, Some(before));
+    });
+}
+
+/// `value`, highlighted when it differs from `previous` by more than `CHANGE_TOLERANCE`.
+fn number(ui: &egui::Ui, text: String, value: f64, previous: Option<f64>) -> egui::RichText {
+    let changed = previous.is_some_and(|p| (value - p).abs() > CHANGE_TOLERANCE);
+    let text = egui::RichText::new(text).monospace();
+    if changed {
+        text.strong().color(ui.visuals().warn_fg_color)
+    } else {
+        text
+    }
+}
+
+/// One snapshot: each qubit alone, the classical bits, and the basis states. With `previous`,
+/// what differs from it is highlighted.
+fn snapshot_view(
+    ui: &mut egui::Ui,
+    title: &str,
+    diagram: &Diagram,
+    snapshot: &Snapshot,
+    previous: Option<&Snapshot>,
+) {
+    ui.label(egui::RichText::new(title).strong());
+    egui::Grid::new(("qubits", title))
+        .num_columns(4)
+        .striped(true)
+        .show(ui, |ui| {
+            ui.weak("qubit");
+            ui.weak("P(1)")
+                .on_hover_text("The probability of reading 1.");
+            ui.weak("⟨X⟩ ⟨Y⟩ ⟨Z⟩").on_hover_text(
+                "The Bloch vector. A phase change (Z, S, T) turns ⟨X⟩ and ⟨Y⟩ \
+                 and leaves P(1) alone.",
+            );
+            ui.weak("purity").on_hover_text(
+                "1 for a qubit in a pure state of its own; below 1 when it is entangled with \
+                 others, or has decohered.",
+            );
+            ui.end_row();
+            for (q, view) in snapshot.qubits.iter().enumerate() {
+                let old = previous.map(|p| p.qubits[q]);
+                ui.monospace(&diagram.wires[q]);
+                ui.add(
+                    egui::ProgressBar::new(view.p_one as f32)
+                        .desired_width(STEP_BAR_WIDTH_PX)
+                        .text(number(
+                            ui,
+                            format!("{:.3}", view.p_one),
+                            view.p_one,
+                            old.map(|o| o.p_one),
+                        )),
+                );
+                ui.horizontal(|ui| {
+                    for (axis, value) in view.bloch.iter().enumerate() {
+                        let before = old.map(|o| o.bloch[axis]);
+                        ui.label(number(ui, format!("{value:+.2}"), *value, before));
+                    }
+                });
+                ui.label(number(
+                    ui,
+                    format!("{:.2}", view.purity),
+                    view.purity,
+                    old.map(|o| o.purity),
+                ));
+                ui.end_row();
+            }
+        });
+    if !snapshot.bits.is_empty() {
+        egui::Grid::new(("bits", title))
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.weak("bit");
+                ui.weak("P(1)");
+                ui.end_row();
+                for (b, &p) in snapshot.bits.iter().enumerate() {
+                    ui.monospace(&diagram.wires[diagram.num_qubits + b]);
+                    let before = previous.map(|o| o.bits[b]);
+                    ui.label(number(ui, format!("{p:.3}"), p, before));
+                    ui.end_row();
+                }
+            });
+    }
+    let pure = snapshot.basis.iter().all(|row| row.phase.is_some());
+    ui.weak(if pure {
+        "Basis states (qubits left to right in declared order), with the phase of each amplitude:"
+            .to_string()
+    } else {
+        format!(
+            "Basis states. The register is mixed (purity {:.2}), so it has no single set of \
+             amplitudes; these are probabilities.",
+            snapshot.purity
+        )
+    });
+    egui::Grid::new(("basis", title))
+        .num_columns(3)
+        .show(ui, |ui| {
+            for row in &snapshot.basis {
+                let old = previous.and_then(|p| p.basis.iter().find(|r| r.bits == row.bits));
+                ui.monospace(format!("|{}⟩", row.bits));
+                ui.label(number(
+                    ui,
+                    format!("{:.3}", row.probability),
+                    row.probability,
+                    previous.map(|_| old.map_or(0.0, |o| o.probability)),
+                ));
+                match row.phase {
+                    Some(phase) => {
+                        let old_phase = old.and_then(|o| o.phase);
+                        ui.label(number(
+                            ui,
+                            angle_label(phase),
+                            phase,
+                            previous.and(old_phase),
+                        ));
+                    }
+                    None => {
+                        ui.label("");
+                    }
+                }
+                ui.end_row();
+            }
+        });
+    if snapshot.hidden > 0 {
+        ui.weak(format!(
+            "and {} less likely basis state(s)",
+            snapshot.hidden
+        ));
+    }
+}
+
+/// The classical half of Shor's algorithm on the last run's outcomes (`crate::shor`): each outcome
+/// read as the counting register, turned into a period by continued fractions and the period into
+/// factors. Collapsed unless the Shor example was just loaded.
+fn shor_panel(ui: &mut egui::Ui, report: &Report, n: &mut u64, a: &mut u64, reveal: &mut bool) {
+    let header = egui::CollapsingHeader::new("Shor's algorithm: from the outcomes to the factors")
+        .id_salt("shor");
+    let header = if *reveal {
+        *reveal = false;
+        header.open(Some(true))
+    } else {
+        header
+    };
+    header.show(ui, |ui| {
+        ui.weak(
+            "Reads every measured bit as the counting register (bit b worth 2^b), finds the \
+             period r of a^x mod N from each outcome m by continued fractions of m/2^t, and \
+             splits N with gcd(a^(r/2) ± 1, N).",
+        );
+        ui.horizontal(|ui| {
+            ui.label("N");
+            ui.add(egui::DragValue::new(n).range(3..=u32::MAX as u64));
+            ui.label("a");
+            ui.add(egui::DragValue::new(a).range(2..=u32::MAX as u64));
+        });
+        if let Err(message) = check_inputs(*n, *a) {
+            ui.colored_label(ui.visuals().warn_fg_color, message);
+            return;
+        }
+        let t = report.outcomes.num_bits;
+        let readings = readings(&report.outcomes, *n, *a);
+        egui::Grid::new("shor_readings")
+            .num_columns(5)
+            .striped(true)
+            .show(ui, |ui| {
+                for heading in ["m", "probability", "m / 2^t", "period r", "factors"] {
+                    ui.weak(heading);
+                }
+                ui.end_row();
+                for reading in &readings {
+                    ui.monospace(reading.outcome.to_string());
+                    ui.monospace(format!("{:.4}", reading.probability));
+                    match reading.period {
+                        Some(((s, d), r)) => {
+                            ui.monospace(format!("{}/{} ≈ {s}/{d}", reading.outcome, 1u64 << t));
+                            ui.monospace(r.to_string());
+                        }
+                        None => {
+                            ui.monospace(format!("{}/{}", reading.outcome, 1u64 << t));
+                            ui.weak("none");
+                        }
+                    }
+                    match reading.factors {
+                        Some((p, q)) => ui.label(
+                            egui::RichText::new(format!("{p} × {q}"))
+                                .strong()
+                                .color(ui.visuals().warn_fg_color),
+                        ),
+                        None => ui.weak("—"),
+                    };
+                    ui.end_row();
+                }
+            });
+        let found: f64 = readings
+            .iter()
+            .filter(|r| r.factors.is_some())
+            .map(|r| r.probability)
+            .sum();
+        ui.label(format!(
+            "One run of the circuit factors {n} with probability {found:.3}; repeating it until \
+             one does takes 1/{found:.3} ≈ {:.1} runs on average.",
+            if found > 0.0 {
+                1.0 / found
+            } else {
+                f64::INFINITY
+            }
+        ));
+    });
+}
+
+/// The last run's outcomes, as bars.
+fn results(ui: &mut egui::Ui, lab: &Lab) {
+    ui.label(egui::RichText::new("Outcomes").strong());
+    if lab.running() {
+        ui.weak("Running…");
+    }
+    match lab.result() {
+        None => {
+            ui.weak("Press Run.");
+        }
+        Some(Err(message)) => {
+            ui.colored_label(ui.visuals().error_fg_color, message);
+        }
+        Some(Ok(report)) => report_rows(ui, report),
+    }
+}
+
+fn report_rows(ui: &mut egui::Ui, report: &Report) {
+    ui.label(&report.title);
+    ui.weak(&report.summary);
+    if report.bit_names.is_empty() {
+        ui.weak("The program measures nothing.");
+        return;
+    }
+    ui.weak(format!(
+        "Bits, left to right: {}",
+        report.bit_names.join(" ")
+    ));
+    egui::Grid::new("outcomes")
+        .num_columns(2)
+        .striped(true)
+        .show(ui, |ui| {
+            for row in &report.rows {
+                ui.monospace(&row.bits);
+                ui.add(
+                    egui::ProgressBar::new(row.probability as f32)
+                        .desired_width(BAR_WIDTH_PX)
+                        .text(probability_text(row)),
+                );
+                ui.end_row();
+            }
+        });
+    if report.hidden > 0 {
+        ui.weak(format!(
+            "and {} less likely outcome(s) not shown",
+            report.hidden
+        ));
+    }
+}
+
+/// The width a box with `label` needs.
+fn label_width(ui: &egui::Ui, label: &str) -> f32 {
+    let font = egui::FontId::proportional(FONT_PX);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font, egui::Color32::WHITE);
+    galley.size().x + 2.0 * BOX_PADDING_PX
+}
+
+/// The width a custom gate's box needs: its name in the middle, with room on both sides for the
+/// parameter names written at its left edge, so a name never runs into the label on the same
+/// wire.
+fn custom_width(ui: &egui::Ui, label: &str, wires: &[(usize, String)]) -> f32 {
+    let font = egui::FontId::proportional(WIRE_NOTE_FONT_PX);
+    let widest = wires
+        .iter()
+        .map(|(_, name)| {
+            ui.painter()
+                .layout_no_wrap(name.clone(), font.clone(), egui::Color32::WHITE)
+                .size()
+                .x
+        })
+        .fold(0.0f32, f32::max);
+    label_width(ui, label) + 2.0 * (widest + BOX_PADDING_PX)
+}
+
+/// The width a glyph needs.
+fn glyph_width(ui: &egui::Ui, item: &Item) -> f32 {
+    let mark_width = |mark: &Mark| match mark {
+        Mark::Labelled(label) => label_width(ui, label),
+        _ => 2.0 * TARGET_RADIUS_PX,
+    };
+    match &item.glyph {
+        Glyph::Box { label, .. } => label_width(ui, label),
+        Glyph::Pair { first, second } => mark_width(&first.1).max(mark_width(&second.1)),
+        Glyph::Measure { .. } => label_width(ui, "M"),
+        Glyph::Barrier { .. } => 0.0,
+        Glyph::Custom { label, wires } => custom_width(ui, label, wires),
+    }
+}
+
+/// Paint `diagram`, shading the `selected` column and, with `notes` (one snapshot per boundary),
+/// writing each qubit's P(1) on its wire between the columns. Returns the column clicked, if any.
+fn paint_diagram(
+    ui: &mut egui::Ui,
+    diagram: &Diagram,
+    selected: Option<usize>,
+    notes: Option<&[Snapshot]>,
+) -> Option<usize> {
+    let mut widths = vec![0.0f32; diagram.columns];
+    for item in &diagram.items {
+        widths[item.column] = widths[item.column].max(glyph_width(ui, item));
+    }
+    let note_font = egui::FontId::proportional(WIRE_NOTE_FONT_PX);
+    // With notes, the gap between columns widens to hold one, so a note never covers a gate.
+    let gap = match notes {
+        Some(_) => {
+            let galley = ui.painter().layout_no_wrap(
+                "0.00".to_string(),
+                note_font.clone(),
+                egui::Color32::WHITE,
+            );
+            COLUMN_GAP_PX.max(galley.size().x + BOX_PADDING_PX)
+        }
+        None => COLUMN_GAP_PX,
+    };
+    let (centres, width) = column_centres(&widths, LABEL_WIDTH_PX, COLUMN_MIN_PX, gap);
+    let edges = column_edges(&widths, LABEL_WIDTH_PX, COLUMN_MIN_PX, gap);
+    let height = diagram.wires.len() as f32 * WIRE_SPACING_PX;
+    let (response, painter) = ui.allocate_painter(egui::vec2(width, height), egui::Sense::click());
+    let origin = response.rect.min;
+    let clicked = response
+        .clicked()
+        .then(|| response.interact_pointer_pos())
+        .flatten()
+        .and_then(|pos| column_at(pos.x - origin.x, &edges));
+    if let Some(column) = selected.filter(|&c| c + 1 < edges.len()) {
+        let shade = ui
+            .visuals()
+            .selection
+            .bg_fill
+            .gamma_multiply(SELECTION_OPACITY);
+        let rect = egui::Rect::from_min_max(
+            egui::pos2(origin.x + edges[column], origin.y),
+            egui::pos2(origin.x + edges[column + 1], origin.y + height),
+        );
+        painter.rect_filled(rect, BOX_ROUNDING_PX, shade);
+    }
+    let visuals = ui.visuals();
+    let ink = visuals.text_color();
+    let faint = visuals.weak_text_color();
+    let fill = visuals.extreme_bg_color;
+    let line = egui::Stroke::new(LINE_WIDTH_PX, ink);
+    let classical = egui::Stroke::new(LINE_WIDTH_PX, faint);
+    let font = egui::FontId::proportional(FONT_PX);
+    let y = |wire: usize| origin.y + (wire as f32 + 0.5) * WIRE_SPACING_PX;
+    let x = |column: usize| origin.x + centres[column];
+    let is_bit = |wire: usize| wire >= diagram.num_qubits;
+    let double_vertical = |px: f32, from: f32, to: f32| {
+        for dx in [-CLASSICAL_HALF_GAP_PX, CLASSICAL_HALF_GAP_PX] {
+            painter.line_segment(
+                [egui::pos2(px + dx, from), egui::pos2(px + dx, to)],
+                classical,
+            );
+        }
+    };
+
+    // The wires and their labels.
+    for (wire, name) in diagram.wires.iter().enumerate() {
+        let (start, end) = (origin.x + LABEL_WIDTH_PX, origin.x + width);
+        painter.text(
+            egui::pos2(start - BOX_PADDING_PX, y(wire)),
+            egui::Align2::RIGHT_CENTER,
+            name,
+            font.clone(),
+            if is_bit(wire) { faint } else { ink },
+        );
+        if is_bit(wire) {
+            for dy in [-CLASSICAL_HALF_GAP_PX, CLASSICAL_HALF_GAP_PX] {
+                painter.line_segment(
+                    [
+                        egui::pos2(start, y(wire) + dy),
+                        egui::pos2(end, y(wire) + dy),
+                    ],
+                    classical,
+                );
+            }
+        } else {
+            painter.line_segment([egui::pos2(start, y(wire)), egui::pos2(end, y(wire))], line);
+        }
+    }
+
+    // Joining lines first, so the boxes drawn after cover them.
+    for item in &diagram.items {
+        let px = x(item.column);
+        let anchor = item.glyph.wires()[0];
+        for &(bit, _) in &item.condition {
+            double_vertical(px, y(bit), y(anchor));
+        }
+        match &item.glyph {
+            Glyph::Pair { first, second } => {
+                painter.line_segment(
+                    [egui::pos2(px, y(first.0)), egui::pos2(px, y(second.0))],
+                    line,
+                );
+            }
+            Glyph::Measure { qubit, bit } => double_vertical(px, y(*qubit), y(*bit)),
+            Glyph::Barrier { wires } => {
+                let top = wires.iter().copied().min().unwrap_or(0);
+                let bottom = wires.iter().copied().max().unwrap_or(0);
+                let half = WIRE_SPACING_PX / 2.0;
+                painter.extend(egui::Shape::dashed_line(
+                    &[
+                        egui::pos2(px, y(top) - half),
+                        egui::pos2(px, y(bottom) + half),
+                    ],
+                    classical,
+                    BARRIER_DASH_PX,
+                    BARRIER_GAP_PX,
+                ));
+            }
+            Glyph::Box { .. } | Glyph::Custom { .. } => {}
+        }
+    }
+
+    // The glyphs.
+    let boxed = |px: f32, wire: usize, label: &str| {
+        let rect = egui::Rect::from_center_size(
+            egui::pos2(px, y(wire)),
+            egui::vec2(label_width(ui, label), BOX_HEIGHT_PX),
+        );
+        painter.rect(rect, BOX_ROUNDING_PX, fill, line, egui::StrokeKind::Inside);
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            font.clone(),
+            ink,
+        );
+    };
+    for item in &diagram.items {
+        let px = x(item.column);
+        for &(bit, value) in &item.condition {
+            let centre = egui::pos2(px, y(bit));
+            if value {
+                painter.circle_filled(centre, DOT_RADIUS_PX, faint);
+            } else {
+                painter.circle(centre, DOT_RADIUS_PX, fill, classical);
+            }
+        }
+        match &item.glyph {
+            Glyph::Box { wire, label } => boxed(px, *wire, label),
+            Glyph::Pair { first, second } => {
+                for (wire, mark) in [first, second] {
+                    let centre = egui::pos2(px, y(*wire));
+                    match mark {
+                        Mark::Dot => {
+                            painter.circle_filled(centre, DOT_RADIUS_PX, ink);
+                        }
+                        Mark::Target => {
+                            let r = TARGET_RADIUS_PX;
+                            painter.circle(centre, r, fill, line);
+                            painter.line_segment(
+                                [centre - egui::vec2(r, 0.0), centre + egui::vec2(r, 0.0)],
+                                line,
+                            );
+                            painter.line_segment(
+                                [centre - egui::vec2(0.0, r), centre + egui::vec2(0.0, r)],
+                                line,
+                            );
+                        }
+                        Mark::Cross => {
+                            let r = CROSS_HALF_PX;
+                            painter.line_segment(
+                                [centre - egui::vec2(r, r), centre + egui::vec2(r, r)],
+                                line,
+                            );
+                            painter.line_segment(
+                                [centre + egui::vec2(-r, r), centre + egui::vec2(r, -r)],
+                                line,
+                            );
+                        }
+                        Mark::Labelled(label) => boxed(px, *wire, label),
+                    }
+                }
+            }
+            Glyph::Measure { qubit, bit } => {
+                boxed(px, *qubit, "M");
+                painter.circle_filled(egui::pos2(px, y(*bit)), DOT_RADIUS_PX, faint);
+            }
+            Glyph::Barrier { .. } => {}
+            Glyph::Custom { label, wires } => {
+                let top = wires.iter().map(|&(w, _)| w).min().unwrap_or(0);
+                let bottom = wires.iter().map(|&(w, _)| w).max().unwrap_or(0);
+                let half = custom_width(ui, label, wires) / 2.0;
+                let rect = egui::Rect::from_min_max(
+                    egui::pos2(px - half, y(top) - BOX_HEIGHT_PX / 2.0),
+                    egui::pos2(px + half, y(bottom) + BOX_HEIGHT_PX / 2.0),
+                );
+                painter.rect(rect, BOX_ROUNDING_PX, fill, line, egui::StrokeKind::Inside);
+                painter.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    label,
+                    font.clone(),
+                    ink,
+                );
+                for (wire, name) in wires {
+                    painter.text(
+                        egui::pos2(rect.left() + BOX_PADDING_PX, y(*wire)),
+                        egui::Align2::LEFT_CENTER,
+                        name,
+                        note_font.clone(),
+                        faint,
+                    );
+                }
+            }
+        }
+    }
+
+    // Each qubit's P(1) at each boundary, on its wire, over an opaque patch so the wire passes
+    // behind the number.
+    if let Some(snapshots) = notes {
+        for (k, snapshot) in snapshots.iter().enumerate().take(edges.len()) {
+            // The first boundary is the labels' edge; centre its note in the gap after it instead.
+            let px = origin.x + edges[k] + if k == 0 { gap / 2.0 } else { -gap / 2.0 };
+            for (q, view) in snapshot.qubits.iter().enumerate() {
+                let galley =
+                    painter.layout_no_wrap(format!("{:.2}", view.p_one), note_font.clone(), ink);
+                let rect = egui::Rect::from_center_size(egui::pos2(px, y(q)), galley.size());
+                painter.rect_filled(rect, 0.0, fill);
+                painter.galley(rect.min, galley, ink);
+            }
+        }
+    }
+    clicked
+}
+
+#[cfg(test)]
+#[path = "../tst/app_tests.rs"]
+mod tests;

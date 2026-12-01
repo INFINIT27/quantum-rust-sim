@@ -1,0 +1,9 @@
+# A Bell pair: two qubits that always agree.
+# H puts `a` in an equal superposition of 0 and 1; CNOT copies that onto `b`
+# without measuring it, so the pair is entangled: 00 or 11, half the time each.
+qubit a, b
+bit m[2]
+
+a.h.cnot(b)
+a => m[0]
+b => m[1]

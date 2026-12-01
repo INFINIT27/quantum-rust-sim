@@ -1,0 +1,112 @@
+# quantum-sim
+
+A quantum computer simulated on this machine, noise included, built from the physics up, and a
+quantum programming language that compiles into it. The language has its syntax, parser and
+compiler, with classical feedback (`when`). The quantum lab (`lab/`) is a desktop app that edits a
+program, draws its circuit as it is typed, and runs it, ideal or noisy. Device files and a
+command-line runner come next.
+
+Nothing here talks to hardware. The system is built from the ground up, from direct physics and
+mathematics, so that it can be learned by building it. Every formula is derived in the
+documentation of the code that uses it, from four laws, each cited to its original paper: the
+Schrödinger equation, the Born rule, the Lindblad master equation, and the canonical (Gibbs)
+distribution.
+
+- **How to work here:** [`CONTRIBUTING.md`](CONTRIBUTING.md), the code of conduct.
+
+## Use
+
+Rust, with the toolchain pinned in `rust-toolchain.toml` (installed by `cargo` on first use).
+
+```bash
+cargo test                      # the tests
+cargo test --release            # must pass too
+cargo doc --no-deps --open      # the API, with a worked example on the front page
+cargo test --release -- --ignored measure_speed --nocapture   # the speed measurement
+cargo run --release -p quantum-lab                             # the quantum lab: write, draw, run
+```
+
+The flow is program text → circuit → noise model → program → engine:
+
+```rust
+let circuit = lang::compile(source)?.circuit;   // or built in Rust with `Circuit::new`
+let model = NoiseModel::for_device(device)?;   // or NoiseModel::none(), or built by hand
+let program = model.compile(&circuit)?;         // gates and noise in time order
+let exact = Exact.outcomes(&program)?;                                // up to 12 qubits
+let sampled = Trajectories { shots: 10_000, seed: 1 }.outcomes(&program)?;   // up to 30
+```
+
+## Where things are
+
+Every source directory has a `README.md` whose first paragraph says what it is for (**Purpose**),
+what to change there (**Edit here to**), and what lives elsewhere (**Not here**).
+
+| Directory | Go here to change |
+| --- | --- |
+| [`src/`](src/README.md) | Exports, the error type, tolerances shared by the layers |
+| [`src/physics/`](src/physics/README.md) | Physical constants; a qubit's thermal equilibrium |
+| [`src/linalg/`](src/linalg/README.md) | Complex matrices and Pauli products |
+| [`src/circuit/`](src/circuit/README.md) | Gates, circuits, the layout in time |
+| [`src/noise/`](src/noise/README.md) | Channels, relaxation, readout, devices, compiling a noisy program |
+| [`src/engine/`](src/engine/README.md) | The exact and trajectory engines and their kernels |
+| [`src/lang/`](src/lang/README.md) | The language: lexer, parser, compiler into circuits |
+| [`tst/`](tst/README.md) | The tests, mirroring `src/` |
+| [`lab/`](lab/README.md) | The quantum lab: a desktop app that edits, draws and runs programs |
+
+## What it simulates
+
+| Imperfection | Physics | Where |
+| --- | --- | --- |
+| Energy loss and gain (`T1`), towards the thermal population | Master equation with decay and excitation; population from the canonical distribution | `noise/relaxation.rs`, `physics/thermal.rs` |
+| Loss of phase (`T2 ≤ 2·T1`) | Master equation with pure dephasing | `noise/relaxation.rs` |
+| Gate error | Depolarizing noise from the measured infidelity | `noise/device.rs`, `noise/channel.rs` |
+| Miscalibrated gates | Unitary errors | `noise/channel.rs` |
+| Always-on coupling between neighbours | Schrödinger evolution under `(ħζ/4)·Z⊗Z` | `noise/channel.rs` |
+| Misread measurements, failed resets | Classical flip probabilities | `noise/readout.rs`, `noise/model.rs` |
+| Idle time | Relaxation and coupling wherever a qubit waits | `noise/model.rs` |
+
+Classical feedback (`when` in the language, `Instruction::When` in a circuit) acts on the recorded
+bits, readout errors included, as a real controller does. It is taken to act the moment the
+measurement ends.
+
+Not yet: leakage out of the two qubit levels, noise with memory, correlated readout, and the
+controller's feedback latency.
+
+## The language
+
+Wire-centred: a statement names a qubit, then what happens to it. The full description and
+grammar are in [`src/lang/`](src/lang/README.md).
+
+```text
+qubit a, b, c
+bit m0, m1, out
+a.ry(2pi/3)
+b.h.cnot(c)
+a.cnot(b).h
+a => m0
+b => m1
+when m1 { c.x }
+when m0 { c.z }
+c.wait(200ns) => out
+```
+
+## How fast
+
+`measure_speed`, release build, AMD Ryzen 7 7800X3D (8 cores, 16 threads), 32 GB, on 2026-11-28.
+A layer of `H`, a chain of `CNOT`s and a layer of `RY`, each gate followed by noise, then every
+qubit measured. One trajectory at a time, so each uses every core on its amplitudes.
+
+| Qubits | Operations | Time per trajectory |
+| --- | --- | --- |
+| 16 | 110 | 9 ms |
+| 20 | 138 | 79 ms |
+| 24 | 166 | 2.1 s |
+| 28 | 194 | 51 s |
+
+From 24 qubits up, each operation passes over hundreds of megabytes and the time is set by memory
+bandwidth. The general "state of the chosen qubits" sum in `engine/kernel.rs` is the first place
+to speed up.
+
+## License
+
+MIT, see [`LICENSE`](LICENSE).

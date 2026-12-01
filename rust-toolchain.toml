@@ -1,0 +1,9 @@
+# The Rust version this project builds and lints with. cargo and rustup read this file and install
+# the version if it is missing, so every machine checks with the same clippy. The same version as
+# rust-sim-project, so both projects share one toolchain.
+#
+# Bump it on purpose, in its own change: a new clippy can bring new lints.
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

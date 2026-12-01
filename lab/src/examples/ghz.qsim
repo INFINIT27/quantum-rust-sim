@@ -1,0 +1,11 @@
+# A GHZ state on five qubits: all 0 or all 1, half the time each.
+# On the chip, each CNOT and every idle qubit adds noise: watch the other outcomes appear.
+qubit q[5]
+bit m[5]
+
+q[0].h
+q[0].cnot(q[1])
+q[1].cnot(q[2])
+q[2].cnot(q[3])
+q[3].cnot(q[4])
+q => m

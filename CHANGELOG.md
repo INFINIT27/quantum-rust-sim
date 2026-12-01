@@ -1,0 +1,211 @@
+# Changelog
+
+Day-by-day record of changes to `quantum-sim`, newest first. One `##` heading per day
+(`YYYY-MM-DD`), grouped under `Added` / `Changed` / `Removed` / `Fixed` / `Docs`. Each entry says
+what changed and why.
+
+## 2026-11-29
+
+### Added
+
+- **Classical feedback.** A gate, measurement or reset can run only if classical bits read given
+  values. Teleportation, active reset and error correction need it, and the language's `when`
+  compiles to it.
+  - `circuit::Condition`: terms `bit = value` that must all hold.
+  - `Instruction::When` and `Circuit::when`. A conditioned `wait` or `sync`, or a `when` inside a
+    `when`, is rejected with the new `Error::CannotCondition`.
+  - `Op::When`: a conditioned instruction compiles to its ops, noise included, each under the
+    condition.
+  - The time layout makes a conditioned instruction wait for the measurement it reads, and keeps
+    each classical bit's reads and writes in circuit order across qubits (derived in
+    `circuit/timing.rs`).
+  - With a device, a conditioned instruction's slot is reserved whether or not it runs. Its qubits
+    relax through the slot either way, and the skipped case's coupling to idle neighbours is left
+    out (a fourth simplification, stated in `noise/model.rs`).
+- **The language**, `src/lang/`, in the wire-centred syntax the owner chose. It has qubit and bit
+  declarations with registers, chained calls on a wire, `=>` for measurement, `when` and `when !`
+  blocks that nest, and numbers with units (`200ns`, `90deg`, `2pi`). It comes in three parts:
+  - a lexer;
+  - a recursive-descent parser, its grammar written out in `lang/mod.rs`;
+  - a compiler into `Circuit`, which checks times against angles (dimensional analysis).
+
+  Every error is the new `Error::Program`, with a line and column. `lang::compile` returns the
+  circuit, the names of its qubits and bits, and the source line of each instruction, so a viewer
+  can label wires.
+- **The quantum lab** (`lab/`), a desktop app in a new workspace with the library. It edits a
+  program, draws its circuit as it is typed, and runs it.
+  - **Running:** ideal, or on a typical superconducting chip, with the exact engine or
+    trajectories.
+  - **Results:** the outcomes are bars with their standard errors.
+  - **Examples:** six example programs, each checked by a test against the result its comments
+    promise.
+  - **Why a crate of its own:** the library keeps its general-tools-only dependencies, and only
+    the app brings a window (`eframe` 0.37). It is a default member of the workspace, so the five
+    checks in the root cover it, and it adds 21 tests (54 with the step view, Shor and custom
+    gates).
+
+  The owner chose to keep the lab here, after a first version as a page of `rust-sim-project`'s
+  menu tied the two repositories together through a path dependency. That version was removed the
+  same day, and `rust-sim-project` is back to its committed state.
+- **The lab's step view.** Click a column of the circuit (or use ◀ ▶) to see the register before
+  and after that step, side by side, with what changed highlighted.
+  - **What it shows:** for each qubit, P(1), its Bloch vector and its purity; the classical bits;
+    and the basis states, with their phases while the register is pure. A phase gate shows in ⟨X⟩
+    ⟨Y⟩, and entanglement shows as a purity below 1. A checkbox writes each qubit's P(1) on its
+    wire between the columns.
+  - **How the states are worked out:** each is the exact density matrix of the instructions in
+    the columns before it, on the chosen device, computed on a thread of their own for programs of
+    up to 8 qubits (`lab/src/steps.rs`). The doc comments derive why that partial circuit is the
+    state after those steps, the Bloch vector and purity, and how a pure state's amplitudes are
+    read off its density matrix.
+  - **Tests:** 14 new ones, each checking a closed form: H, Z and S on the Bloch vector, a Bell
+    pair's mixed halves, a measurement removing the phase, teleportation, and decay on the chip.
+    Two were shown to bite (`lab/tst/README.md`).
+- **Shor's algorithm in the lab**, after the owner's notebook (Qiskit, `N = 247`, `a = 5`), done
+  as the algorithm requires.
+  - **The circuit:** `shor15.qsim` factors 15 with `a = 7` on 7 qubits. It uses phase estimation
+    of multiplication by 7 mod 15, derived as bit rotations and a NOT, built from controlled swaps
+    and a Toffoli made of controlled phases, then the inverse Fourier transform. Ideally it gives
+    `m = 0, 2, 4, 6`, a quarter each.
+  - **The post-processing:** `lab/src/shor.rs`, shown in a panel under the outcomes. It reads
+    each outcome by continued fractions to the period, then by gcd to `3 × 5`, and says how often
+    one run factors N.
+  - **Why not the notebook's case:** its modular-multiplication gate ignores `a` and `N`. It is
+    the N = 15 rotation trick applied to 8 qubits, so its peaks are not the period of `5ˣ mod 247`
+    (36). Its post-processing then tries each measured value itself as the period, and found
+    `13 × 19` by trial. A real circuit for 247 needs about 24 qubits and modular arithmetic that
+    the language cannot yet write compactly (no loops or user gates).
+  - **Tests:** 12 new ones. They check the peaks, the Toffoli, the controlled swap and both
+    controlled multiplications on every input, the number theory against hand-worked cases, and
+    that the period comes from the measurement rather than a classical search. Three
+    post-processing breaks were shown to bite.
+- **Custom gates in the language**, in the form the owner chose: `gate toffoli(x, y, t) { … }`,
+  then `c.toffoli(a, b)`, with the first parameter as the subject, as for `cnot`.
+  - **What a body may hold:** gates only, built-in or defined above. A product of unitaries is
+    unitary, so a call is a gate and can go inside `when`. Measurements, resets, waits, syncs and
+    `when` stay outside gates (derived in `lang/compiler.rs`).
+  - **Parameters:** qubits or angles, each kind read from how the body uses it, so `gate crx(c,
+    t, theta)` takes `c.crx(t, pi/3)`.
+  - **How a call compiles:** the body is written out with the call's qubits and angles in place,
+    so the engines and noise model need nothing new. Its instructions carry the call's line.
+    `Compiled::gate_calls` (a new `GateCall`) records which instructions each call became.
+  - **Checks:** a definition is checked where it is written (unknown names, a parameter used both
+    ways or never, non-gates, a gate using itself or one defined below it) and a call where it is
+    made (argument kinds and count, the same qubit given twice). `gate` is now a reserved word.
+  - **Tests:** 8 new ones (2 in the parser, 6 in the compiler). Three breaks shown to bite.
+- **The lab draws a custom gate's call as one box** across its qubits, with each wire marked by
+  its parameter. The step view treats it as one step: before and after the whole gate. Each
+  `Item` now says which instructions it stands for (`Item::instructions`), and
+  `Diagram::of(&Compiled)` lays out a compiled program with its calls.
+- **"Hide comments" in the lab's editor** shows the program without its comments, read only.
+  A comment-only line is dropped and runs of blank lines become one.
+- **`shor15.qsim` rewritten with custom gates:** `toffoli`, `cswap`, `times7_mod15`,
+  `times4_mod15` and `inverse_qft3`, each from the ones above it. The program itself is now ten
+  lines and the circuit is the same, instruction for instruction. Its tests now run the gates
+  defined in the example itself instead of copies of their text. The lab has 53 tests, 6 of them
+  new (the custom box, the Shor layout, one step over a gate, the description, hiding comments,
+  the Shor boxes' sizes). Two breaks were shown to bite; the comment test needed one more case
+  first.
+- **Loops, register parameters and powers in the language**, in the forms the owner chose:
+  - **Loops:** `for i in 0..n { … }`, a half-open range, written out once per value like a gate.
+    Indexes are now expressions (`q[i + 1]`), worked out when compiled and checked to be whole
+    and inside the register.
+  - **Register parameters:** `gate qft(q[])` takes a register of any size, with `len(q)` its
+    size. A gate whose first parameter is a register takes the subject whole (`c.inverse_qft`)
+    instead of spreading over it. A gate's body may now hold loops, still gates only.
+  - **Powers:** `^`, binding tightest and joining from the right (`2^3^2 = 2^9`, `-2^2 = -4`),
+    plain numbers only.
+  - **A limit on writing out:** `MAX_EXPANSION_STEPS` (100 000 instructions and loop turns, in the
+    new `lang/constants.rs`), so a mistyped bound or gates that double give an error at once
+    instead of freezing the lab.
+  - **Errors inside a call** (an index past the register a call passed in) are now reported at
+    the call, naming the body's line.
+  - `for`, `in` and `len` are reserved words. A gate parameter's kind is now called a number
+    rather than an angle, since it can also be a loop's bound.
+  - **Tests:** 11 new in the library (lexer 1, parser 4, compiler 6), among them the inverse
+    Fourier transform written with loops, decoding every phase ramp on 1 to 4 qubits. Three
+    breaks shown to bite.
+- **`shor15.qsim` rewritten again with these:** `times7_mod15(c, w[])` and `times4_mod15(c, w[])`
+  take the work register whole and loop over it, and `inverse_qft(q[])` works for any size,
+  replacing `inverse_qft3`. The measured peaks are unchanged. One new lab test runs the example's
+  `inverse_qft` on 1 to 4 qubits (54 lab tests).
+- **Tests:** 130, from 83, plus the two doc tests. They cover:
+  - teleportation with classical corrections;
+  - active reset failing with probability `(f₀ + f₁)/2`, from a derived closed form;
+  - a conditioned measurement;
+  - a skipped gate still relaxing for its slot;
+  - trajectories against exact with every kind of conditioned op on a noisy device;
+  - the time layout of bits;
+  - the language end to end, with every error's place.
+
+  Each key test was shown to bite (`tst/engine/README.md`, `tst/lang/README.md`).
+
+### Changed
+
+- **The exact engine keys histories by the recorded bits**, readout error included at each
+  measurement (derived in `engine/exact.rs`), instead of by the true outcomes with readout applied
+  at the end. A conditioned op reads what the controller received, so the engine has to track it.
+  Without feedback the two give the same distribution, and every earlier test still passes.
+- **Two measurements into one bit on different qubits now keep circuit order** in time, so the bit
+  holds the later one. Before, the one that started later in time won, whatever the circuit said.
+
+### Docs
+
+- `notes.md`: syntax, parser, compiler and classical feedback marked done; concepts 12 (classical
+  feedback), 13 (a language), 14 (a qubit's Bloch vector and purity) and 15 (Shor) added; new
+  items for feedback latency, for the exact engine's histories under final measurements, and for
+  merging idle relaxation (both found while running the simulator on 2026-11-29).
+- `CONTRIBUTING.md`: the layer list now names `lang`, above `circuit`, and the lab app above the
+  library. The dependency rule allows a window and UI toolkit for the lab alone. The checks are
+  noted to cover the whole workspace.
+- READMEs updated for `lang/`, conditions, feedback and the tests.
+- **Program files end in `.qsim`.** The examples were first named `.qs`, which is the extension
+  of Q#, Microsoft's quantum language. Editors with Q# support then read them as Q# and
+  flagged every `#` comment, so they were renamed the same day.
+- **The local notes are kept out of the published files, and hold only what is open** (the
+  owner's rules, in `.claude/CLAUDE.md`). `notes.md` is the owner's local tracking file, so
+  `README.md`, `CONTRIBUTING.md` and the directory READMEs no longer mention it; what is not built
+  yet is named in plain words instead. In the notes, a finished item is removed in the same
+  change that finishes it, and recorded here instead; items are named, not numbered, so a
+  reference stays true as others leave. The finished parser, compiler, classical-feedback and
+  loop items were removed; their open parts (feedback latency, coupling while a gate is skipped)
+  became items of their own, and new items were added for Markdown in comments and Shor beyond
+  15.
+- `CLAUDE.md` moved to `.claude/CLAUDE.md`, with a `README.md` there, so instructions for Claude
+  Code can grow in their own directory (the owner's request). Its imports now point up a level
+  (`@../CONTRIBUTING.md`, `@../notes.md`); both files stay at the root, where people read them.
+
+## 2026-11-28
+
+### Added
+
+- **The project**, phase 1 of a quantum programming language: a quantum computer simulated on
+  this machine, noise included, built from the physics up. No existing quantum software was used
+  as a source, convention or reference. Every formula is derived in the doc comment of the code
+  that uses it, from the Schrödinger equation, the Born rule, the Lindblad master equation and the
+  canonical distribution, and only those laws' original papers are cited.
+  - **Circuits:** our own gate set, with rotations derived as Schrödinger evolution; checked
+    circuits; layout in time.
+  - **Noise:**
+    - relaxation (`T1`, `T2`, thermal population) solved from the master equation, including why
+      `T2 ≤ 2·T1`;
+    - depolarizing noise, with its expansion into Paulis derived;
+    - Pauli and unitary errors, and `Z⊗Z` coupling from its Hamiltonian;
+    - readout error and its inverse;
+    - a device model that turns measured numbers and gate durations into noise during gates and
+      idle time.
+  - **Engines:** an exact density-matrix engine (up to 12 qubits), the reference, and a trajectory
+    engine (up to 30 qubits) that gives the same result from the same seed on any number of
+    threads.
+  - **Tests:** 83, checked against our own derivations, against the master equation integrated
+    numerically, and the trajectory engine against the exact one. The key comparisons were shown
+    to fail when the code was broken on purpose.
+
+### Docs
+
+- **The code of conduct** (`CONTRIBUTING.md`): every rule of the project with its reason, so the
+  work can be picked up at any time. Its first rule: build from the ground up, from direct physics
+  and mathematics, and explain each new idea as it is introduced, because the owner is learning by
+  building. `CLAUDE.md` includes it, so every Claude Code session here starts from it.
+- **Notes** (`notes.md`): the project's background, the concepts so far in learning order with the
+  test that demonstrates each, and the next items, with the decisions that are the owner's marked.

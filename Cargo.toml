@@ -1,0 +1,42 @@
+[package]
+name = "quantum-sim"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.87"
+description = "A quantum computer simulated on this machine, noise included, built from the physics up."
+license = "MIT"
+publish = false
+
+# Unit tests live in `tst/`, pulled into their modules by `#[path]` stubs, so Cargo needs no entry
+# for them. See `tst/README.md`.
+autotests = false
+
+[lib]
+name = "quantum_sim"
+path = "src/lib.rs"
+
+[dependencies]
+# `Complex64`: complex arithmetic only, no quantum notions.
+num-complex = "0.4"
+# Uniform draws for the trajectory engine. `rand` 0.8 is the line `rand_chacha` 0.3 implements.
+rand = "0.8"
+# ChaCha8, a counter-based generator with independent streams: trajectory `i` uses stream `i`, so a
+# run depends only on its seed, not on how many threads ran it.
+rand_chacha = "0.3"
+# Data parallelism: trajectories side by side, and the amplitude loops of large states.
+rayon = "1"
+
+[dev-dependencies]
+# Property tests over the channels' parameter ranges.
+proptest = "1"
+
+# Dependencies fully optimised even in a debug build, so the tests' larger states run quickly.
+[profile.dev.package."*"]
+opt-level = 3
+
+# The workspace: this library, and `lab/`, the desktop app that edits, draws and runs programs.
+# Both are default members, so `cargo test`, `cargo clippy` and `cargo doc` in this directory cover
+# the two. The library's dependencies stay the general tools above; only the app adds a window.
+[workspace]
+members = ["lab"]
+default-members = [".", "lab"]

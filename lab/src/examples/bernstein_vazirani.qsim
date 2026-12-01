@@ -1,0 +1,13 @@
+# Bernstein–Vazirani: find a hidden 4-bit string in one query.
+# The oracle flips `out` for each 1 in the secret: x[0], x[1] and x[3].
+# Ideal: m reads 1101 (m[0] first) every time.
+qubit x[4], out
+bit m[4]
+
+out.x.h
+x.h
+x[0].cnot(out)
+x[1].cnot(out)
+x[3].cnot(out)
+x.h
+x => m

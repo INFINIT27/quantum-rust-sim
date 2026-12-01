@@ -1,0 +1,85 @@
+# Shor's algorithm: factor N = 15, using a = 7.
+#
+# The idea. If r is the period of a^x mod N (the smallest r > 0 with a^r = 1 mod N) and r is even,
+# then (a^(r/2) - 1)(a^(r/2) + 1) = a^r - 1 is a multiple of N, so each bracket shares a factor
+# with N, found with a gcd. Finding r is the hard part, and the quantum part does it.
+#
+# The quantum part: phase estimation of U|y> = |7y mod 15>.
+# - Counting qubits c[0..2] go into an even superposition of every x from 0 to 7, where
+#   x = c0 + 2c1 + 4c2.
+# - Work register w[0..3] starts at |1>. Controlled by c[i], apply U^(2^i): the work register ends
+#   at |7^x mod 15>, entangled with x.
+# - The values 7^x mod 15 repeat every r = 4 (1, 7, 4, 13, 1, ...), so the counting register is
+#   left in a state whose amplitudes repeat every 4. The inverse quantum Fourier transform turns
+#   that into peaks at m = 8s/4 for s = 0..3: m = 0, 2, 4, 6, each a quarter of the time.
+# - The lab's post-processing (below the outcomes) turns each m into r with continued fractions,
+#   then into the factors 3 and 5.
+#
+# The gates are defined first, each from the ones above it; the program itself is at the end.
+
+# Toffoli(x, y, t): flip t when x = y = 1. H turns X into Z (HZH = X), so this is H on t, a phase
+# of pi on t's |1> when x = y = 1, then H. That phase is built from three controlled phases of
+# pi/2: from y, then (after x.cnot(y) makes y hold x xor y) of -pi/2, then from x. They add to
+# (pi/2)(y - (x xor y) + x), and y + x - (x xor y) = 2xy, so the total is pi when x = y = 1 and 0
+# otherwise. The second x.cnot(y) puts y back.
+gate toffoli(x, y, t) {
+  t.h
+  y.controlled_phase(t, pi/2)
+  x.cnot(y)
+  y.controlled_phase(t, -pi/2)
+  x.cnot(y)
+  x.controlled_phase(t, pi/2)
+  t.h
+}
+
+# Controlled swap of a and b by c: a swap is three CNOTs, a->b, b->a, a->b. Controlling the middle
+# one is enough, since the outer two then cancel when c = 0.
+gate cswap(c, a, b) {
+  b.cnot(a)
+  c.toffoli(a, b)
+  b.cnot(a)
+}
+
+# Multiplying by 7 mod 15, as bit moves, on y = w0 + 2w1 + 4w2 + 8w3. For a 4-bit y (y < 15),
+# 2y = 16b3 + (y shifted up), and 16 = 1 mod 15, so 2y mod 15 is y rotated: bit k moves to bit
+# k+1, bit 3 to bit 0. Then 8y is three rotations, which is one rotation the other way, and
+# -y mod 15 = 15 - y flips all four bits. Since 7 = -8 mod 15: U = rotate down by one (three
+# swaps), then NOT every bit. Each step is controlled by c. The work register w is passed whole.
+gate times7_mod15(c, w[]) {
+  for k in 0..3 { c.cswap(w[k], w[k + 1]) }
+  for k in 0..4 { c.cnot(w[k]) }
+}
+
+# U^2 multiplies by 49 = 4 mod 15: rotate by two (two swaps).
+gate times4_mod15(c, w[]) {
+  for k in 0..2 { c.cswap(w[k], w[k + 2]) }
+}
+
+# Inverse quantum Fourier transform on n = len(q) qubits. Write the phase as 0.p1p2...pn in
+# binary, so the peak is m = p1 p2 ... pn read as a binary number. The last qubit, q[n-1], carries
+# only pn, as a phase of pi pn on its |1>, so H on it leaves |pn>. Each qubit before it carries one
+# more bit: q[j] has pi p(j+1) plus pi/2^(k-j) times the bit already found in each later qubit
+# q[k]. Undo those with controlled phases of -pi/2^(k-j), then H leaves |p(j+1)>. So the qubits
+# are decoded from the last to the first: j = n-1-i for i = 0, 1, ..., n-1, and the bits come out
+# reversed, q[n-1] holding pn, the lowest bit of m.
+gate inverse_qft(q[]) {
+  for i in 0..len(q) {
+    for k in len(q) - i..len(q) {
+      q[k].controlled_phase(q[len(q) - 1 - i], -pi/2^(k - len(q) + 1 + i))
+    }
+    q[len(q) - 1 - i].h
+  }
+}
+
+qubit c[3], w[4]
+bit m[3]
+
+w[0].x                      # work register = 1
+c.h                         # every x from 0 to 7
+c[0].times7_mod15(w)        # U, controlled by c[0]
+c[1].times4_mod15(w)        # U^2, controlled by c[1]
+                            # U^4 = 1: nothing for c[2]
+c.inverse_qft
+for k in 0..3 {             # reversed bits: m = 4c0 + 2c1 + c2
+  c[2 - k] => m[k]
+}

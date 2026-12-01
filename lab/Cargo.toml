@@ -1,0 +1,26 @@
+[package]
+name = "quantum-lab"
+version = "0.1.0"
+edition = "2021"
+description = "A desktop app to write quantum programs, see their circuits, and run them, ideal or noisy."
+license = "MIT"
+publish = false
+
+# Unit tests live in `tst/`, pulled into their modules by `#[path]` stubs, as in the library. See
+# `tst/README.md`.
+autotests = false
+
+[lib]
+name = "quantum_lab"
+path = "src/lib.rs"
+
+[[bin]]
+name = "quantum-lab"
+path = "src/main.rs"
+
+[dependencies]
+# The simulator and its language: everything quantum comes from here.
+quantum-sim = { path = ".." }
+# A window and an immediate-mode UI toolkit (egui), drawing with the GPU or OpenGL. A general tool:
+# it knows nothing about quantum computing. Only `src/app.rs` and `src/main.rs` import it.
+eframe = "0.37"

@@ -1,0 +1,6 @@
+# Ramsey: H, wait, H. Ideal: always 0. On the chip the qubit loses its phase
+# over T2 = 80 µs, so after 80 µs it reads 0 with probability about (1 + 1/e)/2 ≈ 0.68.
+qubit a
+bit m
+
+a.h.wait(80us).h => m

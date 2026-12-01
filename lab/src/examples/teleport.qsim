@@ -1,0 +1,13 @@
+# Teleportation: send the state of `a` to `c` using one shared pair and two bits.
+# `out` should read 1 with probability sin²(θ/2) = 3/4 for θ = 2π/3.
+qubit a, b, c
+bit m0, m1, out
+
+a.ry(2pi/3)            # the state to send
+b.h.cnot(c)            # b and c share an entangled pair
+a.cnot(b).h            # a and b in the Bell basis...
+a => m0                # ...read out
+b => m1
+when m1 { c.x }        # corrections, on the bits just read
+when m0 { c.z }
+c => out
