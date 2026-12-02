@@ -132,3 +132,11 @@ fn a_range_and_a_power_are_their_own_symbols() {
     // A fraction still needs a digit after its point.
     assert_eq!(kinds("1.5..2")[..2], [number(1.5, None), TokenKind::DotDot]);
 }
+
+#[test]
+fn a_remainder_is_its_own_symbol() {
+    assert_eq!(
+        kinds("A%N"),
+        vec![name("A"), TokenKind::Percent, name("N"), TokenKind::End]
+    );
+}

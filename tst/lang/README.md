@@ -6,9 +6,10 @@
 
 | File | Job |
 | --- | --- |
-| `lexer_tests.rs` | Tokens with their line and column; numbers and their suffixes, including `µs` and the `.` after an index; every symbol; `..` and `^`, and `0..4` split before the dots; a stray character reported where it is. |
-| `parser_tests.rs` | A chain's tree; declarations and nested blocks; a gate definition's tree, and one missing its parameters or braces; a power binding tightest and joining from the right, with a leading minus applied after it; indexes as expressions and `len`; a loop's tree and its errors; register parameters written `q[]`; `*` binding tighter than `+` and both joining from the left; how statements end; misplaced tokens reported where they are. |
-| `compiler_tests.rs` | Teleportation, registers and nested blocks compiled to the circuits built by hand; every operation to its gate; units and arithmetic to their values; custom gates written out with the qubits and angles a call gives, the Toffoli on all eight inputs, a gate using another and a conditioned call conditioning every piece, every definition error and every call error at its place; loops written out once per value of a half-open range, nesting and inside `when`; the inverse Fourier transform written with loops on a register of any size, decoding every phase ramp for 1 to 4 qubits; register parameters taking a register or one qubit; powers of plain numbers only; every loop error, the expansion limit for a long loop and for gates that double, and register-parameter errors at the definition; quantities of the wrong kind, unknown and misused names, and the circuit's own errors, each at its line and column. |
+| `lexer_tests.rs` | Tokens with their line and column; numbers and their suffixes, including `µs` and the `.` after an index; every symbol; `..`, `^` and `%`, and `0..4` split before the dots; a stray character reported where it is. |
+| `parser_tests.rs` | A chain's tree; declarations and nested blocks; a gate definition's tree, and one missing its parameters or braces; a power binding tightest and joining from the right, with a leading minus applied after it; indexes as expressions and `len`; a loop's tree and its errors; register parameters written `q[]`; `*` binding tighter than `+` and both joining from the left; `%` binding like `*` and joining from the left; how statements end; misplaced tokens reported where they are. |
+| `compiler_tests.rs` | Teleportation, registers and nested blocks compiled to the circuits built by hand; every operation to its gate; units and arithmetic to their values; custom gates written out with the qubits and angles a call gives, the Toffoli on all eight inputs, a gate using another and a conditioned call conditioning every piece, every definition error and every call error at its place; loops written out once per value of a half-open range, nesting and inside `when`; the inverse Fourier transform written with loops on a register of any size, decoding every phase ramp for 1 to 4 qubits; register parameters taking a register or one qubit; powers of plain numbers only; the remainder against its definition (`a = ⌊a/b⌋·b + ρ`, `0 ≤ ρ < b`) for `a` from −30 to 30 and `b` from 1 to 7, exact up to `2⁵³`, and its errors (a divisor below 1, a fraction, a time); every loop error, the expansion limit for a long loop and for gates that double, and register-parameter errors at the definition; quantities of the wrong kind, unknown and misused names, and the circuit's own errors, each at its line and column. |
+| `library_tests.rs` | Every gate of every module importable by name, all of a module's gates at once; `use` taking only the gates it names, and a module exporting only its own gates; a library gate keeping its own helpers when the program defines a `qft`, `toffoli` and `cswap` of its own; every error of `use` at its place (an unknown module or gate, `.gate` missing, a name imported twice, defined after or before an import, `use` inside `when`, `for` or a gate, `use` as a name). Each gate against its derivation: the Toffoli and the controlled swap on all eight inputs; the triply controlled phase acting on `|1111⟩` only, by phase kickback for π and π/2; `qft` leaving every number on 1 to 4 qubits as turns of `π·b/2ʲ`, and `iqft` undoing it; adding a constant as phases wrapping mod `2⁴`; the modular adder for every `b`, `A < 7` and pair of controls, with its helper cleared (exact engine); the modular multiplier taking `y` to `A·y mod 7` with its helpers back at 0 (trajectory engine, every shot agreeing). |
 
 ## Shown to bite
 
@@ -28,6 +29,23 @@ the code (2026-11-29):
   tests fail.
 - A register parameter bound in reverse order: the inverse-transform and register tests fail.
 - `^` computed as `*`: the power, loop and inverse-transform tests fail.
+- `%` taking the sign of the left side (Rust's `%` for `rem_euclid`, so `-1 % 5` is `-1`), on
+  2026-12-01: the remainder test fails.
+
+The library's tests, on 2026-12-01 (the first three breaks were made while these gates were still
+in the lab's `shor_gates.qsim` and `grover.qsim`, with the same tests there):
+
+- The middle piece of `cccphase` turned by `+θ/2` instead of `−θ/2`: the triply controlled phase
+  test fails, and with it Grover's.
+- The modular adder without the flips around its sign bit, so `anc` is set from the sign instead
+  of its opposite: the adder test fails.
+- The multiplier uncomputing with `A` instead of `A⁻¹`, leaving `b` holding a value: the
+  multiplier test fails.
+- A gate's body written out with the gates of the place it is called from, not its own scope: the
+  helper test fails, and so do the Toffoli, triply controlled phase, adder and multiplier tests,
+  whose gates no longer find their helpers.
+- A module exporting every gate it can call, imported ones included: the test of `use` taking
+  only what it names fails, since `arithmetic.qft` then works.
 
 No constants. Wired in by `#[path]` stubs (see [`../README.md`](../README.md)); a new file here
 mirrors a new file in `src/lang/`.

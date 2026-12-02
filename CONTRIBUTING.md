@@ -70,6 +70,10 @@ this system, so the code is also the textbook.
   Run in the project root, they cover the whole workspace: the library and the lab app (`lab/`),
   both default members. The toolchain is pinned in `rust-toolchain.toml`, so every machine lints
   with the same clippy.
+  GitHub runs the same five checks on every pull request into `main`
+  ([`.github/workflows/rust.yml`](.github/workflows/rust.yml), job `checks`), on Linux. That
+  catches what one machine cannot, such as the last bits of the maths library differing between
+  Windows and Linux. A pull request merges only once its run has passed (section 4).
   Long measurements are `#[ignore]`d; run them with `cargo test --release -- --ignored` when you
   touch what they measure, and update the numbers they feed (`README.md`, How fast).
 
@@ -112,8 +116,42 @@ this system, so the code is also the textbook.
 
 ## 4. Working practice
 
-- **Never commit or push,** and never merge. Leave every change uncommitted for the owner to
-  review. The folder is not yet a git repository; whether to make it one is the owner's call.
+- **Work on a branch, merge through the UI.** The repository lives on GitHub (`origin`), and
+  `main` holds only reviewed work. Every change goes on a branch of its own, never on `main`,
+  is pushed to that branch, and reaches `main` through a pull request that the owner reviews
+  and merges in GitHub's web UI. Never commit or push to `main`, and never merge from the
+  command line. The reason: `main` stays a series of reviewed states, and each pull request
+  records what was reviewed and why it went in.
+  - Commit and push only when the owner asks. Otherwise leave the change uncommitted in the
+    working tree for the owner to review.
+  - **The approval check.** A rule on `main` in GitHub's settings requires a pull request, and
+    requires the CI job `checks` to pass before the merge button works. So a change that breaks
+    a check cannot reach `main`, even by accident.
+
+  From a change to a merged pull request:
+
+  ```bash
+  git switch main && git pull          # 1. start from an up-to-date main
+  git switch -c my-change              # 2. a new branch, named after the change
+  # 3. make the change; run the five checks of section 2 until all pass
+  git status && git diff               # 4. review what changed
+  git add path/to/file CHANGELOG.md    #    stage files by name
+  git commit -m "feat(lang): add the remainder operator"   # conventional prefix: feat, fix,
+                                       #    docs, refactor, test, chore
+  git push -u origin my-change         # 5. push the branch (later pushes: plain `git push`)
+  ```
+
+  Then open a pull request into `main` on GitHub (the push prints a link), wait for `checks` to
+  pass, review it, and merge it there. Afterwards:
+
+  ```bash
+  git switch main && git pull
+  git branch -d my-change              # -d refuses if the branch was not merged
+  git push origin --delete my-change   # unless GitHub already deleted it
+  ```
+
+  Rewrite only commits on your own branch. Once a commit is on `main`, undo it with a new commit
+  (`git revert <commit>`), and never force-push `main`.
 - **Record each day's changes** in `CHANGELOG.md`, newest day first, saying what changed and why.
 - **Ask the owner** before a decision that is theirs: the language's syntax, a new dependency, a
   change to a rule in this file. Otherwise make the sensible choice and say what was chosen.

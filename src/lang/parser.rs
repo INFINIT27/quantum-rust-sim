@@ -102,6 +102,13 @@ pub enum Statement {
         /// Where the gate's name is.
         span: Span,
     },
+    /// `use fourier.qft, controlled.toffoli`: gates taken from the language's library.
+    Use {
+        /// The gates taken, each with its module.
+        items: Vec<Imported>,
+        /// Where `use` is.
+        span: Span,
+    },
     /// `for i in start..end { … }`: the body once for each whole number from `start` up to, but
     /// not including, `end`.
     For {
@@ -118,6 +125,17 @@ pub enum Statement {
         /// Where `for` is.
         span: Span,
     },
+}
+
+/// One gate named in a `use`: `fourier.qft`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Imported {
+    /// The library module: `fourier`.
+    pub module: String,
+    /// The gate taken from it: `qft`.
+    pub gate: String,
+    /// Where the module's name is.
+    pub span: Span,
 }
 
 /// A custom gate's parameter: `a`, or `q[]` for a whole register of any size.
@@ -182,9 +200,9 @@ pub enum Expr {
     Negate(Box<Expr>, Span),
     /// `len(q)`: the number of elements of a register.
     Len(Reference, Span),
-    /// `a + b`, `a - b`, `a * b`, `a / b`, `a ^ b`.
+    /// `a + b`, `a - b`, `a * b`, `a / b`, `a % b`, `a ^ b`.
     Binary {
-        /// The operator: one of `+ - * / ^`.
+        /// The operator: one of `+ - * / % ^`.
         op: char,
         /// The left side.
         left: Box<Expr>,
@@ -294,18 +312,43 @@ impl Parser<'_> {
         }
     }
 
-    /// `statement = declaration | when | gate | for | chain`.
+    /// `statement = declaration | use | when | gate | for | chain`.
     fn statement(&mut self) -> Result<Statement, Error> {
         match &self.peek().kind {
             TokenKind::Name(word) if word == "qubit" || word == "bit" => self.declaration(),
+            TokenKind::Name(word) if word == "use" => self.use_statement(),
             TokenKind::Name(word) if word == "when" => self.when_block(),
             TokenKind::Name(word) if word == "gate" => self.gate_definition(),
             TokenKind::Name(word) if word == "for" => self.for_loop(),
             TokenKind::Name(_) => self.chain(),
-            _ => {
-                Err(self
-                    .unexpected("a statement (a declaration, `when`, `gate`, `for`, or a qubit)"))
+            _ => Err(self.unexpected(
+                "a statement (a declaration, `use`, `when`, `gate`, `for`, or a qubit)",
+            )),
+        }
+    }
+
+    /// `use = "use" name "." name { "," name "." name }`: each item a module and one of its
+    /// gates. Whether they exist is the compiler's check.
+    fn use_statement(&mut self) -> Result<Statement, Error> {
+        let (_, span) = self.name("`use`")?;
+        let mut items = Vec::new();
+        loop {
+            let (module, module_span) =
+                self.name("a library module and a gate, as in `use fourier.qft`")?;
+            self.expect(
+                TokenKind::Dot,
+                &format!("`.` and a gate of `{module}`, as in `use {module}.name`"),
+            )?;
+            let (gate, _) = self.name(&format!("a gate of `{module}`"))?;
+            items.push(Imported {
+                module,
+                gate,
+                span: module_span,
+            });
+            if !self.at(&TokenKind::Comma) {
+                return Ok(Statement::Use { items, span });
             }
+            self.next();
         }
     }
 
@@ -522,13 +565,16 @@ impl Parser<'_> {
         }
     }
 
-    /// `product = unary { ("*" | "/") unary }`.
+    /// `product = unary { ("*" | "/" | "%") unary }`. The remainder sits with `*` and `/`
+    /// because it is the other half of a division (`a = q·b + a % b`), and it joins from the left
+    /// like them, so `2 * 7 % 4` is `(2·7) % 4`.
     fn product(&mut self) -> Result<Expr, Error> {
         let mut left = self.unary()?;
         loop {
             let op = match self.peek().kind {
                 TokenKind::Star => '*',
                 TokenKind::Slash => '/',
+                TokenKind::Percent => '%',
                 _ => return Ok(left),
             };
             let span = self.next().span;

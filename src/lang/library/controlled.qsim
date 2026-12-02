@@ -1,0 +1,52 @@
+# controlled: phases and flips controlled by two or three qubits.
+#
+#   use controlled.ccphase, controlled.cccphase, controlled.toffoli, controlled.cswap
+#
+# The built-in gates are controlled by one qubit at most (cnot, controlled_phase). These are
+# controlled by more, built from those with one idea: for bits x and y,
+#
+#     x + y - (x xor y) = 2xy,
+#
+# which is 2 when both are 1 and 0 otherwise (check the four cases: 0, 1 + 0 - 1, 0 + 1 - 1,
+# 1 + 1 - 0). So three phases, one controlled by y, one by x xor y (made by a CNOT from x into
+# y, and undone by a second), and one by x, add up to a phase controlled by both.
+
+# Phase theta on |111>: on t's |1> when x = y = 1. Controlled phases of theta/2 from y, then
+# (after x.cnot(y) makes y hold x xor y) of -theta/2, then from x. They add to
+# (theta/2)(y - (x xor y) + x) = theta·xy when t = 1. The second x.cnot(y) puts y back. A phase
+# on |111> does not care which of the three is called the target.
+gate ccphase(x, y, t, theta) {
+  y.controlled_phase(t, theta/2)
+  x.cnot(y)
+  y.controlled_phase(t, -theta/2)
+  x.cnot(y)
+  x.controlled_phase(t, theta/2)
+}
+
+# Phase theta on |1111>: the same trick one level up, with ccphase in place of
+# controlled_phase. Each piece also needs z = t = 1, so the total is theta when all four are 1.
+# The same recursion gives a phase controlled by any number of qubits, but each level triples the
+# gates: 5, then 17, then 53.
+gate cccphase(x, y, z, t, theta) {
+  y.ccphase(z, t, theta/2)
+  x.cnot(y)
+  y.ccphase(z, t, -theta/2)
+  x.cnot(y)
+  x.ccphase(z, t, theta/2)
+}
+
+# Toffoli: flip t when x = y = 1. H turns a phase of pi on t's |1> into a flip: HZH = X, and a
+# phase of pi is Z.
+gate toffoli(x, y, t) {
+  t.h
+  x.ccphase(y, t, pi)
+  t.h
+}
+
+# Swap a and b when c = 1. A swap is three CNOTs (a->b, b->a, a->b); controlling the middle one
+# is enough, since the outer two then cancel when c = 0.
+gate cswap(c, a, b) {
+  b.cnot(a)
+  c.toffoli(a, b)
+  b.cnot(a)
+}

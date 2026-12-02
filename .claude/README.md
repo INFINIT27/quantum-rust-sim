@@ -9,7 +9,7 @@
 
 | File | Job |
 | --- | --- |
-| `CLAUDE.md` | The project's instructions for Claude Code: read the code of conduct, the notes and the README first; never commit; the checks in order; and the rules for the local notes: `notes.md` holds only what is open and is never mentioned in published files. It imports `../CONTRIBUTING.md` and `../notes.md` with `@` lines, so both are in every session in full. |
+| `CLAUDE.md` | The project's instructions for Claude Code: read the code of conduct, the notes and the README first; work on a branch, never on `main`, merged by the owner in GitHub's UI; the checks in order; and the rules for the local notes: `notes.md` holds only what is open and is never mentioned in published files. It imports `../CONTRIBUTING.md` and `../notes.md` with `@` lines, so both are in every session in full. |
 
 ## Adding a file here
 

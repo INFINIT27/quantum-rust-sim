@@ -18,7 +18,7 @@
 //! - **Numbers:** digits, an optional fraction (`2.5`) and an optional exponent (`1e-6`), then an
 //!   optional **suffix** written right after it with no space: a unit (`200ns`, `90deg`) or `pi`
 //!   (`2pi`). Writing the unit on the number keeps a time from being mistaken for an angle.
-//! - **Symbols:** `. .. , ; ( ) { } [ ] => ! + - * / ^`. A number stops before a `.` with no digit
+//! - **Symbols:** `. .. , ; ( ) { } [ ] => ! + - * / % ^`. A number stops before a `.` with no digit
 //!   after it, so `0..4` is a number, `..`, and a number.
 //! - **Line ends** are tokens too, because a line end ends a statement.
 //! - `#` starts a comment, to the end of the line.
@@ -92,6 +92,8 @@ pub enum TokenKind {
     Star,
     /// `/`
     Slash,
+    /// `%`
+    Percent,
     /// `^`
     Caret,
     /// The end of a line.
@@ -122,6 +124,7 @@ impl TokenKind {
             TokenKind::Minus => "`-`".to_string(),
             TokenKind::Star => "`*`".to_string(),
             TokenKind::Slash => "`/`".to_string(),
+            TokenKind::Percent => "`%`".to_string(),
             TokenKind::Caret => "`^`".to_string(),
             TokenKind::LineEnd => "the end of the line".to_string(),
             TokenKind::End => "the end of the program".to_string(),
@@ -215,6 +218,7 @@ pub fn tokenize(source: &str) -> Result<Vec<Token>, Error> {
                     '-' => TokenKind::Minus,
                     '*' => TokenKind::Star,
                     '/' => TokenKind::Slash,
+                    '%' => TokenKind::Percent,
                     '^' => TokenKind::Caret,
                     _ => return Err(span.error(format!("`{c}` cannot start anything here"))),
                 }

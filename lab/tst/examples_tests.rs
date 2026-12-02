@@ -47,6 +47,80 @@ fn every_example_gives_the_result_its_comments_promise() {
     ));
 }
 
+/// Grover's angle for one marked item among `n`: `sin θ = 1/√n`, the amplitude of the marked
+/// item in the even superposition (derived in `grover.qsim`).
+fn grover_theta(n: f64) -> f64 {
+    (1.0 / n.sqrt()).asin()
+}
+
+/// `grover.qsim` with its loop of three steps replaced by `steps` steps.
+fn grover_with_steps(steps: usize) -> String {
+    let source = Example::Grover.source();
+    let three = "for k in 0..3 {";
+    assert_eq!(source.matches(three).count(), 1, "grover.qsim loops once");
+    source.replace(three, &format!("for k in 0..{steps} {{"))
+}
+
+#[test]
+fn grover_finds_the_marked_item_with_probability_sin_squared_of_seven_theta() {
+    // Three steps turn |s⟩ from angle θ to 7θ, so P(w = 11) = sin²(7θ) = 0.9613, and the other
+    // fifteen outcomes share the rest equally: D and O never tell the unmarked states apart.
+    let o = ideal(Example::Grover);
+    let found = (7.0 * grover_theta(16.0)).sin().powi(2);
+    assert!((found - 0.9613).abs() < 1e-4, "sin²(7θ) = {found}");
+    assert!(close(o.probability(11), found), "{}", o.probability(11));
+    for x in (0..16).filter(|&x| x != 11) {
+        assert!(close(o.probability(x), (1.0 - found) / 15.0), "x = {x}");
+    }
+}
+
+#[test]
+fn each_grover_step_turns_the_state_by_twice_theta_and_too_many_turn_past_w() {
+    // After k steps the state is at angle (2k + 1)θ from the unmarked states, so
+    // P(w) = sin²((2k + 1)θ): it rises to its best at k = 3, then falls as the turn goes past w.
+    let theta = grover_theta(16.0);
+    let mut found = Vec::new();
+    for steps in 0..=6 {
+        let compiled = compile(&grover_with_steps(steps)).unwrap();
+        let o = Exact.outcomes(&Program::ideal(&compiled.circuit)).unwrap();
+        let expected = ((2 * steps + 1) as f64 * theta).sin().powi(2);
+        assert!(
+            (o.probability(11) - expected).abs() < 1e-12,
+            "{steps} steps: {} against sin²({}θ) = {expected}",
+            o.probability(11),
+            2 * steps + 1
+        );
+        found.push(expected);
+    }
+    // No steps is a blind guess, 1/16; the best is three; the fourth already overshoots.
+    assert!(close(found[0], 1.0 / 16.0));
+    assert!(found[3] > found[2] && found[3] > found[4]);
+}
+
+#[test]
+fn on_the_chip_grover_finds_w_far_less_often_but_still_above_a_guess() {
+    // Noise mixes the state towards the completely mixed one, where every outcome is 1/16. Three
+    // steps hold 102 two-qubit gates at 1% error each (0.99¹⁰² ≈ 0.36 of runs see none) and take
+    // about 30 µs against a T2 of 80 µs, so most of the turn is lost: w comes up about 15% of the
+    // time. That is still above a blind guess, and far below sin²(7θ).
+    let compiled = compile(Example::Grover.source()).unwrap();
+    let model = crate::device::DevicePreset::Superconducting
+        .noise_model(compiled.circuit.num_qubits())
+        .unwrap();
+    let o = Exact
+        .outcomes(&model.compile(&compiled.circuit).unwrap())
+        .unwrap();
+    let ideal_found = (7.0 * grover_theta(16.0)).sin().powi(2);
+    let found = o.probability(11);
+    assert!(found < ideal_found / 2.0, "on the chip: {found}");
+    assert!(found > 2.0 / 16.0, "on the chip: {found}");
+    // Every other outcome is still equally likely: noise does not favour any unmarked state
+    // enough to beat w.
+    assert!((0..16)
+        .filter(|&x| x != 11)
+        .all(|x| o.probability(x) < found));
+}
+
 #[test]
 fn shor_finds_the_period_of_7_mod_15_as_four_even_peaks() {
     // The period of 7^x mod 15 is 4, and 8 counting states hold exactly two periods, so the

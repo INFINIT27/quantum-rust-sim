@@ -62,6 +62,23 @@
 //! **What a body can see:** its parameters, its own loop variables and `pi`, nothing of the
 //! program around it. So a gate means the same wherever it is called.
 //!
+//! **What a body can call: its scope.** The built-in gates, and the custom gates that could be
+//! called where the gate was defined: those defined above it, and those imported above it. A
+//! definition keeps that table, its **scope**, and its body is always written out with it,
+//! never with the table of the place it is called from. That is the rule many languages call
+//! lexical scope, and it is what makes the library work (`library.rs`). `c_mult_mod` calls
+//! `qft`. A program that imports only `c_mult_mod` cannot call `qft` itself, yet `c_mult_mod`
+//! still finds it, because `qft` is in `c_mult_mod`'s scope. A program that defines a `qft` of
+//! its own, doing something else, does not change `c_mult_mod` either. Without scopes, every
+//! helper of an imported gate would have to be importable and visible, and a program could break
+//! a library gate by reusing one of its helpers' names.
+//!
+//! **Imports.** `use module.gate` compiles the library module by a compiler of its own (a module
+//! holds only `gate` and `use` statements), then puts the named gate, with its scope, into the
+//! program's table under its name. A module exports the gates it defines, not those it imports.
+//! A name already defined or imported cannot be imported again, and an imported name cannot be
+//! defined. Each module is compiled once per program, however often it is named.
+//!
 //! **Where errors point.** The body is checked when it is defined. A problem that depends on the
 //! values a call gives (`a.g(1/0)`, an index past the end of the register given) is found at
 //! that call and reported there, with the line in the body where it arose. The instructions of a
@@ -97,8 +114,11 @@ use std::rc::Rc;
 use crate::circuit::{Circuit, Condition, Gate, Instruction};
 use crate::error::Error;
 use crate::lang::constants::MAX_EXPANSION_STEPS;
-use crate::lang::lexer::Span;
-use crate::lang::parser::{Call, Declared, Expr, Kind, Param, Program, Reference, Statement};
+use crate::lang::lexer::{tokenize, Span};
+use crate::lang::library;
+use crate::lang::parser::{
+    parse, Call, Declared, Expr, Imported, Kind, Param, Program, Reference, Statement,
+};
 
 /// How many of each time unit make one second. Not tunable: these are the SI prefixes (BIPM SI
 /// Brochure, 9th edition, 2019, table 7). A value is divided by its count, not multiplied by a
@@ -117,7 +137,9 @@ const TIME_UNITS: [(&str, f64); 6] = [
 
 /// Names a program may not declare: the keywords, `len`, and the constant `pi`.
 // ALGORITHM CONSTANT: the keywords
-const RESERVED: [&str; 8] = ["qubit", "bit", "when", "gate", "for", "in", "len", "pi"];
+const RESERVED: [&str; 9] = [
+    "qubit", "bit", "when", "gate", "for", "in", "len", "pi", "use",
+];
 
 /// The operations a chain may call, for the message when a name is not one of them.
 const OPERATIONS: &str = "idle, x, y, z, h, s, s_inverse, t, t_inverse, phase(angle), \
@@ -194,12 +216,19 @@ fn builtin(name: &str) -> Option<&'static [ParamKind]> {
     }
 }
 
-/// A custom gate: its parameters with their kinds, the first a qubit or a register, and its body.
+/// The custom gates a name can be called by, at some place in a program or a library module.
+type Gates = Rc<HashMap<String, Rc<Definition>>>;
+
+/// A custom gate: its parameters with their kinds, the first a qubit or a register, its body, and
+/// its scope: the gates that could be called where it was defined. The body is written out with
+/// that scope, so a call in it means what it meant at the definition, whatever is defined or
+/// imported later, and a library gate finds its module's gates without the program seeing them.
 #[derive(Debug)]
 struct Definition {
     params: Vec<(String, ParamKind)>,
     body: Vec<Statement>,
     line: usize,
+    scope: Gates,
 }
 
 /// What a local name stands for: a loop variable, or a custom gate's parameter during a call.
@@ -273,8 +302,15 @@ struct Compiler {
     qubit_names: Vec<String>,
     bit_names: Vec<String>,
     pending: Vec<(Instruction, Span)>,
-    /// The custom gates defined so far.
-    gates: HashMap<String, Rc<Definition>>,
+    /// The custom gates that can be called here: defined so far, or imported. While a gate's body
+    /// is written out, that gate's scope instead.
+    gates: Gates,
+    /// The gates the program imported, each with the line of its `use`.
+    imported: HashMap<String, usize>,
+    /// Library modules loaded so far, each with the gates it defines.
+    modules: HashMap<String, Gates>,
+    /// The modules being loaded, outermost first, to stop a module that uses itself.
+    loading: Vec<String>,
     /// The names local to where the compiler is, innermost last: loop variables, and while a
     /// custom gate's body is written out, its parameters.
     locals: Vec<(String, Local)>,
@@ -331,6 +367,14 @@ impl Compiler {
                         return Err(span.error(format!("gates are defined {place}")));
                     }
                     self.define(name, params, body, *span)?;
+                }
+                Statement::Use { items, span } => {
+                    if let Some(place) = self.nested(condition) {
+                        return Err(span.error(format!("`use` goes {place}")));
+                    }
+                    for item in items {
+                        self.import(item)?;
+                    }
                 }
                 Statement::For {
                     var,
@@ -770,6 +814,11 @@ impl Compiler {
                 "`{name}` is already a word of the language; give the gate another name"
             )));
         }
+        if let Some(line) = self.imported.get(name) {
+            return Err(span.error(format!(
+                "a gate `{name}` is already imported, on line {line}; give this one another name"
+            )));
+        }
         if let Some(earlier) = self.gates.get(name) {
             return Err(span.error(format!(
                 "a gate `{name}` is already defined, on line {}",
@@ -819,15 +868,116 @@ impl Compiler {
                  register) it is called on, as in `{first}.{name}(…)`"
             )));
         }
-        self.gates.insert(
-            name.to_string(),
-            Rc::new(Definition {
-                params: typed,
-                body: body.to_vec(),
-                line: span.line,
-            }),
-        );
+        let definition = Rc::new(Definition {
+            params: typed,
+            body: body.to_vec(),
+            line: span.line,
+            scope: Rc::clone(&self.gates),
+        });
+        Rc::make_mut(&mut self.gates).insert(name.to_string(), definition);
         Ok(())
+    }
+
+    /// Take `item`'s gate from its library module and make it callable by its name here. Its
+    /// scope comes with it, so the module's other gates it calls work without being callable
+    /// from the program.
+    fn import(&mut self, item: &Imported) -> Result<(), Error> {
+        let (module, gate) = (item.module.as_str(), item.gate.as_str());
+        let exports = self.module(module, item.span)?;
+        let Some(definition) = exports.get(gate) else {
+            let mut names: Vec<&str> = exports.keys().map(String::as_str).collect();
+            names.sort_unstable();
+            return Err(item.span.error(format!(
+                "`{module}` has no gate `{gate}`; its gates are: {}",
+                names.join(", ")
+            )));
+        };
+        if let Some(line) = self.imported.get(gate) {
+            return Err(item
+                .span
+                .error(format!("`{gate}` is already imported, on line {line}")));
+        }
+        if let Some(earlier) = self.gates.get(gate) {
+            return Err(item.span.error(format!(
+                "a gate `{gate}` is already defined, on line {}; `use {module}.{gate}` would \
+                 give the name two meanings",
+                earlier.line
+            )));
+        }
+        self.imported.insert(gate.to_string(), item.span.line);
+        Rc::make_mut(&mut self.gates).insert(gate.to_string(), Rc::clone(definition));
+        Ok(())
+    }
+
+    /// The gates library module `name` defines (not those it imports), loading it the first time.
+    /// A module is compiled like a program of `use` and `gate` statements only, by a compiler of
+    /// its own, so nothing of the program around it can change what its gates mean.
+    fn module(&mut self, name: &str, span: Span) -> Result<Gates, Error> {
+        if let Some(exports) = self.modules.get(name) {
+            return Ok(Rc::clone(exports));
+        }
+        let Some(source) = library::source(name) else {
+            return Err(span.error(format!(
+                "`{name}` is not a library module; the modules are: {}",
+                library::MODULES
+                    .iter()
+                    .map(|(module, _)| *module)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        };
+        if self.loading.iter().any(|m| m == name) {
+            return Err(span.error(format!(
+                "library module `{name}` uses itself, through {}",
+                self.loading.join(" → ")
+            )));
+        }
+        let inside = |error: Error| match error {
+            Error::Program {
+                line,
+                column,
+                message,
+            } => span.error(format!(
+                "in library module `{name}`, line {line}, column {column}: {message}"
+            )),
+            other => other,
+        };
+        let program = parse(&tokenize(source).map_err(inside)?).map_err(inside)?;
+        let mut own = Vec::new();
+        for statement in &program.statements {
+            match statement {
+                Statement::Gate { name, .. } => own.push(name.clone()),
+                Statement::Use { .. } => {}
+                _ => {
+                    return Err(span.error(format!(
+                        "library module `{name}` holds something other than `use` and `gate`"
+                    )))
+                }
+            }
+        }
+        let mut loader = Compiler {
+            modules: std::mem::take(&mut self.modules),
+            loading: self
+                .loading
+                .iter()
+                .cloned()
+                .chain([name.to_string()])
+                .collect(),
+            ..Compiler::default()
+        };
+        let result = loader.statements(&program.statements, None);
+        self.modules = std::mem::take(&mut loader.modules);
+        result.map_err(inside)?;
+        let exports: Gates = Rc::new(
+            own.into_iter()
+                .map(|gate| {
+                    let definition = Rc::clone(&loader.gates[&gate]);
+                    (gate, definition)
+                })
+                .collect(),
+        );
+        self.modules.insert(name.to_string(), Rc::clone(&exports));
+        Ok(exports)
     }
 
     /// Write out custom gate `definition`'s body for `call` on `subject`: one qubit, or the
@@ -872,6 +1022,7 @@ impl Compiler {
         let start = self.pending.len();
         let outer_locals = std::mem::replace(&mut self.locals, locals);
         let outer_in_gate = std::mem::replace(&mut self.in_gate, true);
+        let outer_gates = std::mem::replace(&mut self.gates, Rc::clone(&definition.scope));
         // An error while the body is written out depends on what this call gave, so it is
         // reported at the outermost call, naming where in the body it arose.
         let result = self
@@ -888,6 +1039,7 @@ impl Compiler {
             });
         self.locals = outer_locals;
         self.in_gate = outer_in_gate;
+        self.gates = outer_gates;
         if outermost {
             self.site = None;
         }
@@ -1022,6 +1174,12 @@ impl Compiler {
                         return Err(span.error("a power takes plain numbers, without units"))
                     }
                     '^' => false,
+                    '%' if a.time || b.time => {
+                        return Err(
+                            span.error("a remainder takes plain whole numbers, without units")
+                        )
+                    }
+                    '%' => false,
                     _ if b.time && !a.time => {
                         return Err(span.error("a plain number over a time is a frequency"))
                     }
@@ -1032,6 +1190,7 @@ impl Compiler {
                     '-' => a.value - b.value,
                     '*' => a.value * b.value,
                     '^' => a.value.powf(b.value),
+                    '%' => remainder(a.value, b.value, *span)?,
                     _ => a.value / b.value,
                 };
                 if !value.is_finite() {
@@ -1041,6 +1200,33 @@ impl Compiler {
             }
         }
     }
+}
+
+/// `a % b`: the remainder of dividing the whole number `a` by the whole number `b ≥ 1`.
+///
+/// Dividing `a` by `b` means writing `a = q·b + ρ` with a whole quotient `q`. There is one such
+/// `ρ` with `0 ≤ ρ < b`: take `q = ⌊a/b⌋`, the largest whole number with `q·b ≤ a`. Then
+/// `ρ = a − q·b ≥ 0`, and `ρ < b`, because otherwise `q + 1` would fit too. That `ρ` is the
+/// remainder. It is never negative, even for a negative `a` (`-1 % 5 = 4`, since
+/// `-1 = (−1)·5 + 4`), so `x % N` is always one of `0, 1, …, N − 1`: what "x mod N" means in
+/// number theory, and what an arithmetic circuit mod `N` needs as a constant.
+///
+/// Both sides must be whole and at most `2⁵³`, below which `f64` holds every whole number
+/// exactly, so the remainder is exact. A divisor below 1 has no such `ρ` (`b = 0`) or is not what
+/// "mod" means here (a negative `b`), so it is an error.
+fn remainder(a: f64, b: f64, span: Span) -> Result<f64, Error> {
+    let whole = |x: f64| x.fract() == 0.0 && x.abs() <= LARGEST_WHOLE;
+    if !whole(a) || !whole(b) {
+        return Err(span.error(format!(
+            "a remainder takes whole numbers, but this is {a} % {b}"
+        )));
+    }
+    if b < 1.0 {
+        return Err(span.error(format!(
+            "a remainder needs a divisor of at least 1, but this is {a} % {b}"
+        )));
+    }
+    Ok(a.rem_euclid(b))
 }
 
 /// The local for a qubit or register parameter `param` bound to `numbers`, recording each qubit
@@ -1116,6 +1302,9 @@ impl Inference<'_> {
             )),
             Statement::Gate { span, .. } => {
                 Err(span.error("gates are defined at the top level, not inside a gate"))
+            }
+            Statement::Use { span, .. } => {
+                Err(span.error("`use` goes at the top level, not inside a gate"))
             }
         }
     }

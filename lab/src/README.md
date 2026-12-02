@@ -18,10 +18,10 @@
 | `diagram.rs` | `Diagram`, `Item`, `Glyph`, `Mark`: a circuit as wires (qubits, then bits) and columns. Each instruction goes in the first column free on every wire its vertical line crosses. A custom gate's call is one item (`Glyph::Custom`), a box across its qubits standing for all its instructions (`Item::instructions`). Also `gate_label`, `angle_label` (fractions of π) and `seconds_label`. |
 | `examples.rs` | `Example`: the example programs, compiled into the binary from `examples/*.qsim`. |
 | [`examples/`](examples/README.md) | The example programs, each with comments on what to expect. |
-| `shor.rs` | The classical half of Shor's algorithm, derived: `gcd`, `mod_pow`, `convergents` (continued fractions), `period_from_outcome` (a convergent's denominator and a few multiples, reduced by `smallest_exponent_dividing`), `factors_from_period` (`gcd(a^(r/2) ± 1, N)`), `check_inputs`, and `readings` of a run's outcomes. |
+| `shor.rs` | The classical half of Shor's algorithm, derived: `gcd`, `mod_pow`, `convergents` (continued fractions), `period_from_outcome` (a convergent's denominator and a few multiples, reduced by `smallest_exponent_dividing`), `factors_from_period` (`gcd(a^(r/2) ± 1, N)`), `check_inputs`, `readings` of a run's outcomes, and `factorisations`, the distinct splits they found (the answer the panel shows above its table). The quantum half for any `N` below 128: `program` writes Shor's circuit (`use arithmetic.c_mult_mod` from the language's library, then one counting round per bit of `m` from `counting_round`, with the derivation of reading the phase with one counting qubit), with each round's constants from `round_constants` (`a^(2^p) mod N` by squaring) and `mod_inverse` (extended Euclid, derived); `bits`. |
 | `lab.rs` | `Lab` (the program, its compile result, the last good diagram, device, engine, shots, the running job, the last result, the snapshots worked out on their own thread, the selected step), `EngineChoice`, `run_program`, `report`. |
 | `steps.rs` | The state between the diagram's columns: `partial_circuit` (the instructions of the first `k` columns, and why that is the state after `k` steps), `snapshots` (one exact density matrix per boundary), `view` (each qubit's P(1), Bloch vector and purity, derived; the bits; the basis states) and `amplitudes` (a pure state's amplitudes from its density matrix, derived). |
-| `app.rs` | `LabApp`: the toolbar, the editor, the diagram painted wire by wire (a clicked column selected and shaded, P(1) notes on the wires), the step panel (before and after the selected column, changes highlighted), the outcomes as bars, a custom gate as one tall box with its parameters marked; "Hide comments", which shows the program without its comments, read only; and the pure `column_centres`, `column_edges`, `column_at`, `step_description`, `probability_text` and `without_comments`. |
+| `app.rs` | `LabApp`: the toolbar (with the Library menu, which opens a library module in a window of its own, read only), the editor, the diagram painted wire by wire (a clicked column selected and shaded, P(1) notes on the wires), the step panel (before and after the selected column, changes highlighted), the outcomes as bars, a custom gate as one tall box with its parameters marked; "Hide comments", which shows the program without its comments, read only; and the pure `column_centres`, `column_edges`, `column_at`, `step_description`, `probability_text` and `without_comments`. |
 
 ## Constants
 
@@ -41,7 +41,9 @@
 | `PURITY_TOLERANCE`, `CHANGE_TOLERANCE` | `1e-9` | Far above rounding, far below any real change. |
 | `SHOR_MAX_MULTIPLE` | 4 | Recovers the period when `gcd(s, r) ≤ 4` without turning into a classical search of every exponent. |
 | `SHOR_DEFAULT_N`, `SHOR_DEFAULT_A` | 15, 7 | What `shor15.qsim` factors. |
-| `*_PX` | | Sizes of the window, the editor, and the diagram's wires, boxes and marks; each reasoned in `constants.rs`. |
+| `SHOR_MAX_WORK_BITS` | 7 | The circuit grows as `n³`; every 8-bit `N` tried passes the language's expansion limit, while `N = 91` writes out 50 477 instructions. |
+| `SHOR_RUN_SHOTS` | 50 | Shots selected with a written Shor circuit: each factors `N` with probability 0.7 to 0.9, and 50 take 10 s for `N = 21`. |
+| `*_PX` | | Sizes of the window, the editor, the library window (`LIBRARY_WINDOW_HEIGHT_PX`, about thirty lines), and the diagram's wires, boxes and marks; each reasoned in `constants.rs`. |
 
 ## Rules
 
