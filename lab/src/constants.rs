@@ -254,6 +254,17 @@ pub const EDITOR_ROWS: usize = 26;
 /// **If you change it.** Taller shows more wires at once and fewer result rows.
 pub const DIAGRAM_MAX_HEIGHT_PX: f32 = 300.0;
 
+/// The height a library module's window opens at (its width is [`EDITOR_WIDTH_PX`], as wide as
+/// the editor, since it shows the same kind of text).
+///
+/// **Why this value.** About thirty lines of monospace text, enough to read a gate and its
+/// derivation without scrolling, and shorter than the window ([`WINDOW_HEIGHT_PX`]).
+///
+/// **Used by.** [`crate::app`].
+///
+/// **If you change it.** Only the window's opening size changes; it can be resized.
+pub const LIBRARY_WINDOW_HEIGHT_PX: f32 = 500.0;
+
 /// The vertical distance between two wires of the diagram.
 ///
 /// **Why this value.** A gate box plus a clear gap, so boxes on neighbouring wires never touch.
@@ -522,3 +533,32 @@ pub const SHOR_DEFAULT_N: u64 = 15;
 ///
 /// **If you change it.** As for [`SHOR_DEFAULT_N`].
 pub const SHOR_DEFAULT_A: u64 = 7;
+
+/// The most bits the number to factor may have when the lab writes Shor's circuit for it.
+///
+/// **Why this value.** The circuit grows as about `n³` for `n` bits: `2n` rounds, each with `2n`
+/// additions mod `N`, each with four Fourier transforms of `n + 1` qubits. Measured on
+/// 2026-12-01, `N = 91` (7 bits, 17 qubits) writes out 50 477 instructions, and every 8-bit `N`
+/// tried (143, 221) passes the language's limit of 100 000 instructions and loop turns
+/// (`quantum_sim::lang::constants::MAX_EXPANSION_STEPS`). So 7 bits, `N < 128`, is the largest
+/// size that compiles. It is also about the slowest that is pleasant to run: 2.5 s per ideal
+/// trajectory for `N = 91` in a release build.
+///
+/// **Used by.** [`crate::shor::program`].
+///
+/// **If you change it.** Above 7, the program it writes fails to compile, with the expansion
+/// limit's error, unless that limit is raised too. Below, fewer numbers can be factored.
+pub const SHOR_MAX_WORK_BITS: usize = 7;
+
+/// The shots the lab selects when it writes Shor's circuit for a chosen `N`.
+///
+/// **Why this value.** Each shot factors `N` with probability around 0.7 to 0.9 (measured on
+/// 2026-12-01 for `N` from 21 to 91), so a handful would do. 50 shots show the peaks well
+/// enough to read, and take about 10 s for `N = 21` (0.2 s per shot), 50 s for 15-qubit `N`
+/// (33 to 63) and two minutes for `N = 91`, in a release build.
+///
+/// **Used by.** [`crate::app`].
+///
+/// **If you change it.** A run's time grows in proportion. The slider still sets any count
+/// afterwards.
+pub const SHOR_RUN_SHOTS: usize = 50;

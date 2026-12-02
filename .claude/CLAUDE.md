@@ -38,7 +38,9 @@ refers to it: `README.md`, `CONTRIBUTING.md`, the directory READMEs and the code
 
 ## Quick reference
 
-- Never commit or push. Ask the owner before decisions that are theirs (see the code of conduct,
+- Never commit or push to `main`, and never merge. Work goes on a branch of its own and reaches
+  `main` through a pull request the owner merges in GitHub's UI. Commit and push only when the
+  owner asks. Ask the owner before decisions that are theirs (see the code of conduct,
   section 4).
 - Checks, in order:
   `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test`,

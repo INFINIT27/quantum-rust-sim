@@ -29,7 +29,9 @@
 //! - Numbers carry their unit: `200ns`, `1.5us` (or `µs`), `2ms`, `1s` for times; `90deg` or
 //!   `pi/2` for angles, which are otherwise in radians. `2pi` is two times π.
 //! - Arithmetic: `+ - * /`, and `^` for powers (`pi/2^k`), which binds tightest and joins from
-//!   the right, so `2^3^2` is `2^9`. A power takes plain numbers only.
+//!   the right, so `2^3^2` is `2^9`. A power takes plain numbers only. `a % b` is the remainder
+//!   of whole numbers, from 0 up to `b − 1`, so `-1 % 5` is 4, as in "mod 5". It binds like `*`
+//!   and `/`: `(A * 2^k) % N`.
 //! - `for i in 0..n { … }` repeats its body for `i` = 0, 1, …, n − 1 (the end is left out). `i` is
 //!   a plain number, usable in indexes and arithmetic: `q[i + 1]`, `pi/2^i`. The bounds and every
 //!   index must come to whole numbers. Loops nest and go anywhere a statement goes, except that
@@ -60,6 +62,13 @@
 //!   c[0].toffoli(w[0], w[1])
 //!   a.fan(w)
 //!   ```
+//! - `use module.gate, module.gate` takes gates from the language's library ([`library`]):
+//!   `use fourier.qft, controlled.toffoli`. Each gate taken is then called by its own name, like
+//!   one defined in the program. Only the gates named come in. The gates they call come along
+//!   hidden, so they work in any program and never collide with its names. `use` goes at the top
+//!   level, before the gate's first call. The modules: `controlled` (`ccphase`, `cccphase`,
+//!   `toffoli`, `cswap`), `fourier` (`qft`, `iqft`), and `arithmetic` (adding and multiplying
+//!   mod `N`).
 //! - A statement ends at the end of the line or at `;`. `#` starts a comment.
 //! - Program files end in `.qsim`. (`.qs` would be shorter, but it belongs to Q#, Microsoft's
 //!   quantum language, and editors with Q# support would read our files as Q#.)
@@ -77,8 +86,9 @@
 //!
 //! ```text
 //! program     = { statement | ";" | line-end }
-//! statement   = declaration | when | gate | for | chain
+//! statement   = declaration | use | when | gate | for | chain
 //! declaration = ("qubit" | "bit") declared { "," declared }
+//! use         = "use" name "." name { "," name "." name }
 //! declared    = name [ "[" integer "]" ]
 //! when        = "when" [ "!" ] reference block
 //! gate        = "gate" name "(" param { "," param } ")" block
@@ -88,7 +98,7 @@
 //! call        = name [ "(" [ sum { "," sum } ] ")" ]
 //! reference   = name [ "[" sum "]" ]
 //! sum         = product { ("+" | "-") product }
-//! product     = unary { ("*" | "/") unary }
+//! product     = unary { ("*" | "/" | "%") unary }
 //! unary       = "-" unary | power
 //! power       = atom [ "^" unary ]
 //! atom        = number | "len" "(" reference ")" | reference | "(" sum ")"
@@ -124,6 +134,7 @@
 pub mod compiler;
 pub mod constants;
 pub mod lexer;
+pub mod library;
 pub mod parser;
 
 pub use compiler::{compile_program, Compiled, GateCall};

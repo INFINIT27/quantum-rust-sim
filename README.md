@@ -12,7 +12,9 @@ documentation of the code that uses it, from four laws, each cited to its origin
 Schrödinger equation, the Born rule, the Lindblad master equation, and the canonical (Gibbs)
 distribution.
 
-- **How to work here:** [`CONTRIBUTING.md`](CONTRIBUTING.md), the code of conduct.
+- **How to work here:** [`CONTRIBUTING.md`](CONTRIBUTING.md), the code of conduct. Changes reach
+  `main` through pull requests, and GitHub runs the checks on each one
+  ([`.github/workflows/rust.yml`](.github/workflows/rust.yml)).
 
 ## Use
 
@@ -24,6 +26,7 @@ cargo test --release            # must pass too
 cargo doc --no-deps --open      # the API, with a worked example on the front page
 cargo test --release -- --ignored measure_speed --nocapture   # the speed measurement
 cargo run --release -p quantum-lab                             # the quantum lab: write, draw, run
+cargo test --release -p quantum-lab -- --ignored the_program_for_21   # Shor's circuit factoring 21
 ```
 
 The flow is program text → circuit → noise model → program → engine:
@@ -49,7 +52,7 @@ what to change there (**Edit here to**), and what lives elsewhere (**Not here**)
 | [`src/circuit/`](src/circuit/README.md) | Gates, circuits, the layout in time |
 | [`src/noise/`](src/noise/README.md) | Channels, relaxation, readout, devices, compiling a noisy program |
 | [`src/engine/`](src/engine/README.md) | The exact and trajectory engines and their kernels |
-| [`src/lang/`](src/lang/README.md) | The language: lexer, parser, compiler into circuits |
+| [`src/lang/`](src/lang/README.md) | The language: lexer, parser, compiler into circuits, and its library of gates (`use fourier.qft`) |
 | [`tst/`](tst/README.md) | The tests, mirroring `src/` |
 | [`lab/`](lab/README.md) | The quantum lab: a desktop app that edits, draws and runs programs |
 

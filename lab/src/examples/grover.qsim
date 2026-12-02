@@ -1,0 +1,79 @@
+# Grover's search: find the one marked item among 16 in three queries.
+#
+# The problem. A function f marks one input w out of N = 2^n: f(w) = 1, f(x) = 0 otherwise. We
+# can only ask f. Classically, finding w takes N/2 questions on average. Grover's search asks
+# about sqrt(N) times, by asking all inputs at once and turning the state towards w a little
+# each time. Here n = 4 qubits hold x = q0 + 2q1 + 4q2 + 8q3, N = 16, and the marked item is
+# w = 11 = 1011 in binary (q0 = 1, q1 = 1, q2 = 0, q3 = 1).
+#
+# The two reflections.
+# - The oracle O = I - 2|w><w| flips the sign of |w> and leaves every other basis state alone.
+#   That is how a quantum computer "asks f": the answer goes into a phase.
+# - The diffusion D = 2|s><s| - I, where |s> = (1/sqrt N)(|0> + |1> + ... + |N-1>) is the even
+#   superposition that q.h makes from |0000>. D keeps |s> and flips the sign of everything
+#   orthogonal to it.
+#
+# Why they turn the state towards w. Write |r> for the even superposition of the N - 1 unmarked
+# states. Then |s> = sin(theta)|w> + cos(theta)|r>, with sin(theta) = 1/sqrt(N): the amplitude
+# of w in |s> is 1/sqrt(N). Both O and D map the plane of |w> and |r> to itself:
+# - O flips the sign of the |w> part: a reflection of the plane in the line along |r>.
+# - D flips the part orthogonal to |s>: a reflection in the line along |s>.
+# Two reflections in lines that meet at angle theta make a rotation by 2 theta (reflect a
+# vector at angle phi from the first line: it goes to -phi; reflect in the second line, at
+# theta: it goes to 2 theta + phi). So each step D·O turns the state by 2 theta towards |w>.
+# Starting from |s>, at angle theta from |r>, after k steps the state is at angle (2k + 1)theta:
+#
+#     P(find w after k steps) = sin^2((2k + 1) theta).
+#
+# For N = 16: sin(theta) = 1/4, theta = 0.2527 rad. k = 3 gives sin^2(7 theta) = 0.9613, the
+# best: one more step turns past w, to sin^2(9 theta) = 0.580. In general, the best k is close
+# to (pi/4)sqrt(N), and that square root is the speedup.
+#
+# The gates. Both reflections come down to one gate: a phase of pi on |1111> only (a Z
+# controlled by three qubits).
+# - O: flip the qubits where w has a 0 (q2), so |w> becomes |1111>; apply the phase; flip back.
+# - D = H(2|0000><0000| - I)H on every qubit, since H turns |0000> into |s>. And
+#   2|0000><0000| - I = -X(I - 2|1111><1111|)X with X on every qubit: the phase of pi on
+#   |1111>, between flips. The overall minus sign multiplies the whole state, which no
+#   measurement can see.
+#
+# Ideal: m reads 1101 (m[0] first, so x = 11) with probability 0.9613, and each of the other 15
+# with (1 - 0.9613)/15 = 0.0026.
+#
+# On the chip: about 0.15. Still the most likely outcome, and above a blind guess (1/16), but
+# most of the turn is lost. Each phase on |1111> is 17 two-qubit gates, so the three steps hold
+# 102 of them, at 1% error and 300 ns each. Only 0.99^102 = 0.36 of runs see no gate error, and
+# the 30 us they take is a large part of T2 = 80 us. Noise mixes the state, pulling every outcome
+# towards 1/16. This is why Grover's search is hard on today's hardware: its gain grows with
+# sqrt(N), but so does its depth, and noise grows with depth.
+
+# The phase of theta on |1111> comes from the library: cccphase(x, y, z, t, theta), built from
+# controlled phases with x + y - (x xor y) = 2xy, one level for each control (Library, in the
+# toolbar, shows its derivation).
+use controlled.cccphase
+
+# The oracle for w = 1011: q2 is the only 0, so flip it, mark |1111>, flip it back.
+gate mark_eleven(q[]) {
+  q[2].x
+  q[0].cccphase(q[1], q[2], q[3], pi)
+  q[2].x
+}
+
+# The diffusion: a reflection in |s>.
+gate diffuse(q[]) {
+  q.h
+  q.x
+  q[0].cccphase(q[1], q[2], q[3], pi)
+  q.x
+  q.h
+}
+
+qubit q[4]
+bit m[4]
+
+q.h                         # |s>: every x from 0 to 15, amplitude 1/4 each
+for k in 0..3 {             # three steps, each a turn by 2 theta
+  q.mark_eleven
+  q.diffuse
+}
+q => m

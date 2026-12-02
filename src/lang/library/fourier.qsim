@@ -1,0 +1,48 @@
+# fourier: the quantum Fourier transform and its inverse, on a register of any size.
+#
+#   use fourier.qft, fourier.iqft
+#
+# What it does. Take a number b = b0 + 2b1 + ... + 2^(m-1) b(m-1) held in m qubits, qubit 0 the
+# lowest bit. qft turns qubit j into
+#
+#     (|0> + e^(i·pi·b/2^j)|1>)/sqrt 2:
+#
+# qubit 0 turns by pi·b, qubit 1 by pi·b/2, and so on. That is the Fourier form of b: the number is
+# held in phases instead of bits. iqft turns it back.
+#
+# Why that is useful. Every qubit's turn is proportional to b, so adding a constant A is turning
+# each qubit j further, by pi·A/2^j: one phase gate per qubit and no carries (see `arithmetic`).
+# And a register whose qubits carry turns in that pattern, as phase estimation leaves its counting
+# qubits, is read by iqft.
+#
+# The order of the qubits. Qubit j holds pi·b/2^j, so the lowest qubit holds the coarsest turn.
+# This is our own convention, chosen so that neither direction needs swaps: phase estimation, by
+# contrast, leaves counting qubit k turned by 2 pi·phi·2^k, which is this form with the qubits in
+# the opposite order, so a program reading phase estimation with iqft reads its qubits from the
+# last to the first.
+
+# Why qft makes the form. Qubit j's turn is pi·b/2^j = sum over k of pi·b_k·2^(k-j). Bits above j
+# (k > j) add whole turns, 2 pi·2^(k-j-1), which do nothing. What is left is pi·b_j (its own bit)
+# plus pi·b_k/2^(j-k) for each lower bit k < j. H on qubit j makes the first: it gives
+# (|0> + (-1)^b_j |1>)/sqrt 2. The lower bits are then added by controlled phases from qubits
+# k < j, which still hold their bits as long as qubits are done from the top down.
+gate qft(b[]) {
+  for i in 0..len(b) {
+    b[len(b) - 1 - i].h
+    for k in 0..len(b) - 1 - i {
+      b[k].controlled_phase(b[len(b) - 1 - i], pi/2^(len(b) - 1 - i - k))
+    }
+  }
+}
+
+# The inverse: qft's pieces undone in the opposite order, each with the opposite angle. From the
+# bottom up: qubit 0's turn is pi·b0 alone, so H gives b0; qubit j then has the turns of the lower
+# bits, already found, taken off by controlled phases, and H gives b_j.
+gate iqft(b[]) {
+  for j in 0..len(b) {
+    for k in 0..j {
+      b[k].controlled_phase(b[j], -pi/2^(j - k))
+    }
+    b[j].h
+  }
+}

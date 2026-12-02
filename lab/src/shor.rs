@@ -44,10 +44,44 @@
 //! divide `a^(r/2) + 1` either (that is, `a^(r/2) ≠ −1 mod N`), then `N`'s prime factors are split
 //! between the two brackets. So `gcd(a^(r/2) − 1, N)` is a factor of `N` other than 1 and `N`. An
 //! odd `r`, or `a^(r/2) = −1`, means trying another `a`.
+//!
+//! # The quantum half for any `N`
+//!
+//! [`program`] writes Shor's circuit for a chosen `N` and `a`. It takes `c_mult_mod` from the
+//! language's library (`use arithmetic.c_mult_mod`): multiplication by a constant mod `N`, built
+//! from adders that hold numbers as phases, each derived in the library module. Then phase
+//! estimation, with one counting qubit used again for every bit of `m` ([`counting_round`]).
+//! What it works out classically, before the circuit runs, are the constants each round
+//! multiplies by: `A = a^(2^p) mod N` by squaring `p` times, and `A⁻¹ mod N` ([`mod_inverse`]).
+//! Every real implementation of Shor's algorithm does the same: those numbers depend only on `a`
+//! and `N`, not on the period.
+//!
+//! # Reading the phase with one counting qubit
+//!
+//! Phase estimation with `t` counting qubits leaves qubit `k` turned by `2π·φ·2ᵏ`, where `φ` is
+//! the phase of `U` (`φ = s/r`). The inverse Fourier transform then reads `m`, with `m/2ᵗ` close
+//! to `φ`. Write `m = m₀ + 2m₁ + 4m₂ + …`. The qubit of `U^(2^(t−1))` holds `π·m₀` alone, the
+//! one of `U^(2^(t−2))` holds `π·m₁ + (π/2)·m₀`, and so on: the qubit for bit `l` holds `π·mₗ`
+//! plus `π·mᵢ/2^(l−i)` for each lower bit `i`.
+//!
+//! The inverse transform takes those extra turns off with phases controlled by qubits that
+//! already hold their bits, and measures each qubit right after. A phase controlled by a qubit
+//! that is measured next is the same as measuring it first and applying the phase only if it
+//! read 1. The gate is diagonal in that qubit's 0/1 basis, so it cannot change what is read
+//! there, and once it is read, "controlled by it" means "if it read 1". So the counting qubits
+//! never need to exist together. One qubit does every round, highest power first:
+//!
+//! ```text
+//! c.h; U^(2^(t−1−l)) controlled by c; when mᵢ { c.phase(−π/2^(l−i)) } for each i < l;
+//! c.h => m[l]; c.reset
+//! ```
+//!
+//! The answer's distribution is exactly that of `t` counting qubits, with `t − 1` fewer qubits:
+//! `2n + 3` in all for `N` of `n` bits (13 for 21) instead of `3n + 2`.
 
 use quantum_sim::Outcomes;
 
-use crate::constants::SHOR_MAX_MULTIPLE;
+use crate::constants::{SHOR_MAX_MULTIPLE, SHOR_MAX_WORK_BITS};
 
 /// The greatest common divisor, by Euclid's algorithm.
 pub fn gcd(mut a: u64, mut b: u64) -> u64 {
@@ -201,6 +235,16 @@ pub struct Reading {
     pub factors: Option<(u64, u64)>,
 }
 
+/// The answer a run gives: every distinct pair of factors any of its outcomes found, smaller pair
+/// first. One pair when `N` is a product of two primes, as 15 is; an `N` with more prime factors
+/// can be split in several ways (`105 = 3 × 35 = 5 × 21`). Empty if no outcome factored `N`.
+pub fn factorisations(readings: &[Reading]) -> Vec<(u64, u64)> {
+    let mut pairs: Vec<(u64, u64)> = readings.iter().filter_map(|r| r.factors).collect();
+    pairs.sort_unstable();
+    pairs.dedup();
+    pairs
+}
+
 /// Every outcome of a run, read as Shor's algorithm's counting register (all its bits, bit `b`
 /// worth `2ᵇ`), for `aˣ mod n`; most likely first.
 pub fn readings(outcomes: &Outcomes, n: u64, a: u64) -> Vec<Reading> {
@@ -224,6 +268,126 @@ pub fn readings(outcomes: &Outcomes, n: u64, a: u64) -> Vec<Reading> {
             .then(x.outcome.cmp(&y.outcome))
     });
     all
+}
+
+/// The `x` with `a·x = 1 mod n`, or `None` if `a` and `n` share a factor, when there is none.
+///
+/// Euclid's algorithm divides repeatedly: `rₖ₊₁ = rₖ₋₁ − qₖ·rₖ`, starting from `r₀ = n`,
+/// `r₁ = a`, and ends at `gcd(a, n)`. Track, next to each remainder, a number `sₖ` with
+/// `rₖ = sₖ·a (mod n)`: `s₀ = 0` (since `n = 0` mod `n`), `s₁ = 1`, and the same recurrence
+/// `sₖ₊₁ = sₖ₋₁ − qₖ·sₖ`, because both sides of `rₖ = sₖ·a` follow it. When the remainder
+/// reaching 0 leaves `gcd = 1`, its `s` satisfies `1 = s·a (mod n)`: that `s`, taken mod `n`, is
+/// the inverse. If the gcd is `g > 1`, `a·x` is a multiple of `g` for every `x`, never 1 mod `n`.
+pub fn mod_inverse(a: u64, n: u64) -> Option<u64> {
+    if n < 2 {
+        return None;
+    }
+    let (mut r_prev, mut r) = (i128::from(n), i128::from(a % n));
+    let (mut s_prev, mut s) = (0i128, 1i128);
+    while r != 0 {
+        let q = r_prev / r;
+        (r_prev, r) = (r, r_prev - q * r);
+        (s_prev, s) = (s, s_prev - q * s);
+    }
+    (r_prev == 1).then(|| s_prev.rem_euclid(i128::from(n)) as u64)
+}
+
+/// The number of bits `n` needs: the `k` with `2^(k−1) ≤ n < 2ᵏ`.
+pub fn bits(n: u64) -> usize {
+    (u64::BITS - n.leading_zeros()) as usize
+}
+
+/// The constant each round of [`program`] multiplies by: round `l` of `t` applies `U^(2^p)` with
+/// `p = t − 1 − l` (highest power first), which multiplies by `a^(2^p) mod n`, found by squaring
+/// `a` `p` times. Each entry is `(p, A, A⁻¹)`.
+pub fn round_constants(n: u64, a: u64, t: usize) -> Vec<(usize, u64, u64)> {
+    (0..t)
+        .map(|l| {
+            let p = t - 1 - l;
+            let factor = (0..p).fold(a % n, |acc, _| mod_pow(acc, 2, n));
+            let inverse = mod_inverse(factor, n).expect("a shares no factor with n");
+            (p, factor, inverse)
+        })
+        .collect()
+}
+
+/// Shor's circuit for `aˣ mod n`, as a program: `c_mult_mod` from the library, then phase
+/// estimation of multiplication by `a` mod `n` with `2·bits(n)` counting rounds on one counting
+/// qubit, each round's constants written in (see the module documentation). `2^(2·bits(n))` is
+/// more than `n²`, so the period is among the convergents of every outcome near a peak. A round
+/// whose constant is 1 multiplies by 1 and is left out.
+///
+/// `Err` says why `n` and `a` cannot be used, or that `n` has more than
+/// `SHOR_MAX_WORK_BITS` bits, beyond which the circuit is too large to write out.
+pub fn program(n: u64, a: u64) -> Result<String, String> {
+    check_inputs(n, a)?;
+    let work = bits(n);
+    if work > SHOR_MAX_WORK_BITS {
+        return Err(format!(
+            "N = {n} needs {work} bits; the lab writes Shor's circuit for N of at most \
+             {SHOR_MAX_WORK_BITS} bits (N < {}), beyond which it is too large to write out.",
+            1u64 << SHOR_MAX_WORK_BITS
+        ));
+    }
+    let t = 2 * work;
+    let qubits = 2 * work + 3;
+    let mut text = format!(
+        "# Shor's algorithm: factor N = {n} with a = {a}, on {qubits} qubits.\n\
+         #\n\
+         # Written by the lab's Shor panel. Phase estimation of U|y> = |{a}y mod {n}> gives m,\n\
+         # {t} bits, with m/2^{t} close to s/r, where r is the period of {a}^x mod {n}. The Shor\n\
+         # panel then finds r by continued fractions and the factors by gcd.\n\
+         #\n\
+         # U is c_mult_mod from the library's arithmetic module (Library, in the toolbar, shows\n\
+         # it with its derivation). Its registers:\n\
+         # - x, {work} qubits: the work register, y, starting at 1;\n\
+         # - b, {} qubits: an accumulator, 0 before and after;\n\
+         # - anc: a helper qubit, 0 before and after.\n\
+         #\n\
+         # One counting qubit, c, reads every bit of m. Phase estimation's inverse Fourier\n\
+         # transform measures each counting qubit right after the phases it controls, and a\n\
+         # phase controlled by a qubit about to be measured is the same as measuring first and\n\
+         # applying the phase if it read 1. So each round puts c into |+>, applies one power of\n\
+         # U controlled by c, takes off the turns of the bits already read (the when lines),\n\
+         # and reads the next bit, highest power first. Same answers, {} fewer qubits.\n\
+         #\n\
+         # Run it on the trajectory engine: every round measures c, and the exact engine would\n\
+         # keep one density matrix of 4^{qubits} entries per history of measured bits.\n\n\
+         use arithmetic.c_mult_mod\n\n\
+         qubit c, x[{work}], b[{}], anc\n\
+         bit m[{t}]\n\n\
+         x[0].x                      # y = 1\n",
+        work + 1,
+        t - 1,
+        work + 1
+    );
+    for (l, (p, factor, inverse)) in round_constants(n, a, t).into_iter().enumerate() {
+        text +=
+            &format!("\n# Bit {l} of m: U^(2^{p}) multiplies by {a}^(2^{p}) mod {n} = {factor}\n");
+        let power = if factor == 1 {
+            "                            # multiplying by 1: nothing to do".to_string()
+        } else {
+            format!("c.c_mult_mod(x, b, anc, {factor}, {inverse}, {n})   # {factor}·{inverse} = 1 mod {n}")
+        };
+        text += &counting_round(l, t, &power);
+    }
+    Ok(text)
+}
+
+/// Round `l` of `t` of phase estimation read with one counting qubit `c` into bits `m[…]`, as
+/// derived in the module documentation: `c` into `|+⟩`, `power` (the line applying
+/// `U^(2^(t−1−l))` controlled by `c`), the turns of the bits already read taken off, then `H` and
+/// a measurement into `m[l]`, and a reset for the next round unless this is the last.
+pub fn counting_round(l: usize, t: usize, power: &str) -> String {
+    let mut text = format!("c.h\n{power}\n");
+    if l > 0 {
+        text += &format!("for i in 0..{l} {{ when m[i] {{ c.phase(-pi/2^({l} - i)) }} }}\n");
+    }
+    text += &format!("c.h => m[{l}]\n");
+    if l + 1 < t {
+        text += "c.reset\n";
+    }
+    text
 }
 
 #[cfg(test)]

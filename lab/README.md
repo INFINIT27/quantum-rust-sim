@@ -25,8 +25,9 @@ dependencies and only the app brings a window toolkit (`eframe`). It is a defaul
 
 ## The window
 
-- **Toolbar:** load an example, choose the device (ideal, or a superconducting chip) and the
-  engine (exact, or trajectories with a shots slider), and Run.
+- **Toolbar:** load an example, open a module of the language's library (the gates a program
+  takes with `use module.gate`, with their derivations, read only), choose the device (ideal, or
+  a superconducting chip) and the engine (exact, or trajectories with a shots slider), and Run.
 - **Left:** the program editor. A program that does not compile shows its error with line and
   column. "Hide comments" shows the code alone, read only, to see what runs at a glance.
 - **Right:** the circuit, redrawn on every edit, and the last run's outcomes as bars.
@@ -39,7 +40,10 @@ dependencies and only the app brings a window toolkit (`eframe`). It is a defaul
 
 - **Shor's algorithm:** load "Shor: factoring 15" and Run. The panel under the outcomes reads
   each outcome as the counting register, finds the period by continued fractions and the factors
-  by gcd, and says how often one run factors N.
+  by gcd, and says how often one run factors N. For a larger N, set N and a in the panel and
+  press "Write Shor's circuit": the editor gets phase estimation of multiplication by a mod N,
+  built from adders, for any N below 128 (13 qubits for 21, up to 17), and the run switches to
+  the trajectory engine with 50 shots. Run it, and the panel factors N from its outcomes.
 - **Steps:** click a column of the circuit, or use ◀ ▶, to see the register before and after that
   step, side by side, with what changed highlighted. For each qubit: P(1), its Bloch vector
   (⟨X⟩ ⟨Y⟩ ⟨Z⟩, which shows a phase change that P(1) cannot) and its purity (below 1 when it is

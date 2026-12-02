@@ -615,6 +615,40 @@ fn powers_take_plain_numbers() {
 }
 
 #[test]
+fn a_remainder_is_what_is_left_after_whole_division_and_never_negative() {
+    let angle = |text: &str| -> f64 {
+        let compiled = compile(&format!("qubit a\na.rx({text})")).unwrap();
+        match &compiled.circuit.instructions()[0] {
+            Instruction::Gate {
+                gate: Gate::Rx(angle),
+                ..
+            } => *angle,
+            other => panic!("expected an rx, got {other:?}"),
+        }
+    };
+    // a = ⌊a/b⌋·b + ρ with 0 ≤ ρ < b, checked against that definition over a range of each.
+    for a in -30..=30 {
+        for b in 1..=7 {
+            let rho = angle(&format!("({a}) % {b}"));
+            let q = (f64::from(a) / f64::from(b)).floor();
+            assert_eq!(q * f64::from(b) + rho, f64::from(a), "{a} % {b}");
+            assert!((0.0..f64::from(b)).contains(&rho), "{a} % {b} = {rho}");
+        }
+    }
+    // The constant a modular multiplier adds: 16·2⁴ mod 21 = 256 mod 21 = 4.
+    assert_eq!(angle("(16 * 2^4) % 21"), 4.0);
+    // Exact up to 2⁵³: (2⁵³ − 1) mod 10 = 9007199254740991 mod 10 = 1.
+    assert_eq!(angle("(2^53 - 1) % 10"), 1.0);
+    assert!(error("qubit a\na.rx(5 % 0)").2.contains("at least 1"));
+    assert!(error("qubit a\na.rx(5 % -2)").2.contains("at least 1"));
+    assert!(error("qubit a\na.rx(5.5 % 2)").2.contains("whole numbers"));
+    assert!(error("qubit a\na.rx(pi % 2)").2.contains("whole numbers"));
+    let (line, column, message) = error("qubit a\na.wait(5ns % 2)");
+    assert_eq!((line, column), (2, 12));
+    assert!(message.contains("without units"));
+}
+
+#[test]
 fn loops_are_checked_where_they_are_written() {
     assert!(error("qubit q[2]\nfor i in 0..1.5 { q[i].h }")
         .2

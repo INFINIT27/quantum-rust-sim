@@ -4,6 +4,77 @@ Day-by-day record of changes to `quantum-sim`, newest first. One `##` heading pe
 (`YYYY-MM-DD`), grouped under `Added` / `Changed` / `Removed` / `Fixed` / `Docs`. Each entry says
 what changed and why.
 
+## 2026-12-01
+
+### Added
+
+- **A library of gates, and `use` to import them** (`src/lang/library/`, `library.rs`), in the
+  syntax the owner chose: `use fourier.qft, controlled.toffoli`. It was asked for because the same
+  gates had been copied between programs: `ccphase` in two, `toffoli` in two. The modules, each
+  gate derived in its comments:
+  - `controlled`: `ccphase`, `cccphase`, `toffoli`, `cswap`;
+  - `fourier`: `qft`, `iqft`;
+  - `arithmetic`: `phi_add`, `c_phi_add`, `cc_phi_add`, `cc_add_mod`, `c_mult_mod`.
+
+  Only the gates named come in. The gates they call come along hidden, because each gate now
+  carries its **scope**, the gates callable where it was defined, and its body is written out
+  with it. A program's own `qft` cannot break `c_mult_mod`. Modules are built in, compiled into
+  the binary; files of the owner's own come later, with the command-line runner. The lab's
+  toolbar gains a Library menu showing each module, read only, so the derivations stay readable.
+  Tested in `tst/lang/library_tests.rs`, which also takes over the tests of these gates from the
+  lab.
+
+- **Shor's algorithm for any N below 128.** Multiplying by 7 mod 15 was a trick of bit rotations.
+  A general N needs real arithmetic, now built as custom gates (first in `lab/src/shor_gates.qsim`,
+  then moved the same day into the library's `arithmetic`, `fourier` and `controlled` modules),
+  each derived in its comments:
+  - numbers held as phases (`qft`, `iqft`), so adding a constant is one phase per qubit with no
+    carries (`phi_add`, controlled by one or two qubits);
+  - adding mod N (`cc_add_mod`), with a sign bit and a helper qubit put back to 0;
+  - multiplying mod N (`c_mult_mod`), which takes the input back out with `A⁻¹`, so no garbage
+    is left to hide the period.
+
+  `shor::program` writes the whole circuit for a chosen N and a. Phase estimation is read one bit
+  at a time, on one counting qubit reused with feedback, so N = 21 takes 13 qubits instead of 22.
+  The classical constants of each round, `a^(2^p) mod N` and its inverse (`mod_inverse`, extended
+  Euclid), are worked out first. A "Write Shor's circuit" button in the Shor panel loads it and
+  selects the trajectory engine with 50 shots (`SHOR_RUN_SHOTS`). Measured with 20 ideal shots
+  each, it factored 21, 33, 35, 55, 63, 85 and 91, with 70–90% of shots giving the factors.
+  `SHOR_MAX_WORK_BITS` = 7, because every 8-bit N passes the language's expansion limit. Tested
+  piece by piece:
+  - the one-qubit readout exactly against phase estimation's distribution;
+  - the adder on every input, exactly;
+  - the multiplier on every `y`;
+  - 15 landing only on its four peaks;
+  - 21 against the distribution for period 6 (`#[ignore]`d: 20 s in release).
+- **Grover's search** (`grover.qsim`, "Grover: search among 16"): one marked item among 16 in
+  three queries. It is derived as two reflections making a turn by `2θ`, on a phase controlled by
+  three qubits (`use controlled.cccphase`). Tested against `sin²((2k + 1)θ)` for 0 to 6
+  steps. On the chip it finds the item about 15% of the time against 96% ideal: 102 two-qubit
+  gates are too deep for today's error rates, which the example explains.
+- **The remainder operator `%`** in the language, chosen by the owner: `a % b` on whole numbers,
+  binding like `*` and `/`. It is never negative (`-1 % 5 = 4`), as "mod" means. A gate can then
+  work out `(A * 2^k) % N` itself.
+- **CI:** `.github/workflows/rust.yml` runs the five checks on every pull request into `main` and
+  every push to it, as in `rust-sim-project`.
+
+### Changed
+
+- **Working practice** (`CONTRIBUTING.md`, section 4), as the owner asked: work goes on a branch,
+  never on `main`, and reaches `main` through a pull request merged in GitHub's UI once the CI job
+  `checks` passes. It replaces "never commit or push; not yet a repository", since the folder is
+  now a GitHub repository. The steps from branch to merge are written out there.
+
+### Fixed
+
+- **The lab's Shor panel now shows the factors.** They were always computed (every outcome
+  of 2, 4 or 6 gives `3 × 5`, ideal or noisy, on either engine), but the results scrolled
+  only up and down. On a narrow window the table's last column, the factors, was cut off,
+  and the line under the table gave only a probability. Now:
+  - the results scroll sideways too;
+  - the answer (`15 = 3 × 5`) stands above the table, from the new `shor::factorisations`,
+    tested by `the_answer_lists_each_factorisation_found_once`.
+
 ## 2026-11-29
 
 ### Added

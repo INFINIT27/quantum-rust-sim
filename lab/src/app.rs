@@ -25,20 +25,21 @@
 use std::time::Duration;
 
 use eframe::egui;
+use quantum_sim::lang::library;
 
 use crate::constants::{
     BARRIER_DASH_PX, BARRIER_GAP_PX, BAR_WIDTH_PX, BOX_HEIGHT_PX, BOX_PADDING_PX, BOX_ROUNDING_PX,
     CHANGE_TOLERANCE, CLASSICAL_HALF_GAP_PX, COLUMN_GAP_PX, COLUMN_MIN_PX, CROSS_HALF_PX,
     DIAGRAM_MAX_HEIGHT_PX, DOT_RADIUS_PX, EDITOR_ROWS, EDITOR_WIDTH_PX, FONT_PX, LABEL_WIDTH_PX,
-    LINE_WIDTH_PX, MAX_SHOTS, RUN_POLL_INTERVAL_S, SELECTION_OPACITY, STEP_BAR_WIDTH_PX,
-    TARGET_RADIUS_PX, WIRE_NOTE_FONT_PX, WIRE_SPACING_PX,
+    LIBRARY_WINDOW_HEIGHT_PX, LINE_WIDTH_PX, MAX_SHOTS, RUN_POLL_INTERVAL_S, SELECTION_OPACITY,
+    STEP_BAR_WIDTH_PX, TARGET_RADIUS_PX, WIRE_NOTE_FONT_PX, WIRE_SPACING_PX,
 };
-use crate::constants::{SHOR_DEFAULT_A, SHOR_DEFAULT_N};
+use crate::constants::{SHOR_DEFAULT_A, SHOR_DEFAULT_N, SHOR_MAX_WORK_BITS, SHOR_RUN_SHOTS};
 use crate::device::DevicePreset;
 use crate::diagram::{angle_label, Diagram, Glyph, Item, Mark};
 use crate::examples::Example;
 use crate::lab::{EngineChoice, Lab, OutcomeRow, Report};
-use crate::shor::{check_inputs, readings};
+use crate::shor::{bits, check_inputs, factorisations, program, readings};
 use crate::steps::Snapshot;
 
 /// The centre of each column, from the left edge of the diagram, and the diagram's total width:
@@ -188,6 +189,8 @@ pub struct LabApp {
     pub shor_a: u64,
     /// Set when the Shor example is loaded, so its panel opens once.
     shor_reveal: bool,
+    /// The library module shown in its own window, read only, if one is open.
+    pub library_view: Option<&'static str>,
 }
 
 impl Default for LabApp {
@@ -199,6 +202,7 @@ impl Default for LabApp {
             shor_n: SHOR_DEFAULT_N,
             shor_a: SHOR_DEFAULT_A,
             shor_reveal: false,
+            library_view: None,
         }
     }
 }
@@ -214,9 +218,11 @@ impl eframe::App for LabApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let lab = &mut self.lab;
+        let library_view = &mut self.library_view;
         let loaded = egui::Panel::top("toolbar")
-            .show(ui, |ui| toolbar(ui, lab))
+            .show(ui, |ui| toolbar(ui, lab, library_view))
             .inner;
+        library_window(ui.ctx(), &mut self.library_view);
         if loaded == Some(Example::Shor15) {
             (self.shor_n, self.shor_a, self.shor_reveal) = (SHOR_DEFAULT_N, SHOR_DEFAULT_A, true);
         }
@@ -249,30 +255,43 @@ impl eframe::App for LabApp {
                 .inner;
             ui.separator();
             let mut select = clicked.map(Some);
-            egui::ScrollArea::vertical()
-                .id_salt("results")
-                .show(ui, |ui| {
-                    step_controls(ui, lab, diagram, wire_notes, &mut select);
-                    if let Some(step) = lab.selected_step() {
-                        step_panel(ui, lab, diagram, snapshots, step);
-                    }
-                    ui.separator();
-                    results(ui, lab);
-                    if let Some(Ok(report)) = lab.result() {
-                        ui.separator();
-                        shor_panel(ui, report, shor_n, shor_a, shor_reveal);
-                    }
-                });
+            let mut write_shor = None;
+            // Both ways: a wide table (Shor's five columns) scrolls instead of losing its right edge.
+            egui::ScrollArea::both().id_salt("results").show(ui, |ui| {
+                step_controls(ui, lab, diagram, wire_notes, &mut select);
+                if let Some(step) = lab.selected_step() {
+                    step_panel(ui, lab, diagram, snapshots, step);
+                }
+                ui.separator();
+                results(ui, lab);
+                ui.separator();
+                let report = match lab.result() {
+                    Some(Ok(report)) => Some(report),
+                    _ => None,
+                };
+                write_shor = shor_panel(ui, report, shor_n, shor_a, shor_reveal);
+            });
             if let Some(step) = select {
                 lab.select_step(step);
+            }
+            // Shor's circuit for a chosen N measures its counting qubit every round, which only the
+            // trajectory engine runs at this size; a few dozen shots are plenty to factor N.
+            if let Some(text) = write_shor {
+                lab.set_source(text);
+                lab.set_engine(EngineChoice::Trajectories);
+                lab.set_shots(SHOR_RUN_SHOTS);
             }
         });
     }
 }
 
-/// The row of controls: examples, device, engine, shots, and Run. Returns the example loaded, if
-/// one was.
-fn toolbar(ui: &mut egui::Ui, lab: &mut Lab) -> Option<Example> {
+/// The row of controls: examples, the library, device, engine, shots, and Run. Returns the example
+/// loaded, if one was; a library module chosen goes into `library_view`.
+fn toolbar(
+    ui: &mut egui::Ui,
+    lab: &mut Lab,
+    library_view: &mut Option<&'static str>,
+) -> Option<Example> {
     let mut chosen = None;
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt("example")
@@ -286,6 +305,20 @@ fn toolbar(ui: &mut egui::Ui, lab: &mut Lab) -> Option<Example> {
             })
             .response
             .on_hover_text("Replaces the program in the editor.");
+        egui::ComboBox::from_id_salt("library")
+            .selected_text("Library")
+            .show_ui(ui, |ui| {
+                for (module, _) in library::MODULES {
+                    if ui.selectable_label(false, module).clicked() {
+                        *library_view = Some(module);
+                    }
+                }
+            })
+            .response
+            .on_hover_text(
+                "The gates a program can take with `use module.gate`, with their derivations. \
+                 Opens the module read only; the program is left as it is.",
+            );
         if let Some(example) = chosen {
             lab.set_source(example.source().to_string());
         }
@@ -580,10 +613,45 @@ fn snapshot_view(
     }
 }
 
-/// The classical half of Shor's algorithm on the last run's outcomes (`crate::shor`): each outcome
-/// read as the counting register, turned into a period by continued fractions and the period into
-/// factors. Collapsed unless the Shor example was just loaded.
-fn shor_panel(ui: &mut egui::Ui, report: &Report, n: &mut u64, a: &mut u64, reveal: &mut bool) {
+/// The library module `view` names, in a window of its own, read only: the text the language
+/// compiles for `use`, comments and derivations included. Closing the window clears `view`.
+fn library_window(ctx: &egui::Context, view: &mut Option<&'static str>) {
+    let Some(module) = *view else {
+        return;
+    };
+    let Some(text) = library::source(module) else {
+        *view = None;
+        return;
+    };
+    let mut open = true;
+    egui::Window::new(format!("Library: {module}"))
+        .open(&mut open)
+        .default_size([EDITOR_WIDTH_PX, LIBRARY_WINDOW_HEIGHT_PX])
+        .show(ctx, |ui| {
+            ui.weak(format!(
+                "Take a gate with `use {module}.name`. Read only: this is part of the language."
+            ));
+            egui::ScrollArea::both().show(ui, |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(text).monospace()).extend());
+            });
+        });
+    if !open {
+        *view = None;
+    }
+}
+
+/// Shor's algorithm (`crate::shor`): a button that writes the circuit for the chosen `N` and `a`
+/// (returned, for the caller to load), and the classical half on the last run's outcomes, each
+/// outcome read as the counting register, turned into a period by continued fractions and the
+/// period into factors. Collapsed unless the Shor example was just loaded.
+fn shor_panel(
+    ui: &mut egui::Ui,
+    report: Option<&Report>,
+    n: &mut u64,
+    a: &mut u64,
+    reveal: &mut bool,
+) -> Option<String> {
+    let mut write = None;
     let header = egui::CollapsingHeader::new("Shor's algorithm: from the outcomes to the factors")
         .id_salt("shor");
     let header = if *reveal {
@@ -608,8 +676,46 @@ fn shor_panel(ui: &mut egui::Ui, report: &Report, n: &mut u64, a: &mut u64, reve
             ui.colored_label(ui.visuals().warn_fg_color, message);
             return;
         }
+        let writable = bits(*n) <= SHOR_MAX_WORK_BITS;
+        let button = ui
+            .add_enabled(
+                writable,
+                egui::Button::new(format!("Write Shor's circuit for N = {n}, a = {a}")),
+            )
+            .on_hover_text(format!(
+                "Replaces the program in the editor with phase estimation of multiplication by a \
+                 mod N, built from adders, on {} qubits, and selects the trajectory engine with \
+                 {SHOR_RUN_SHOTS} shots.",
+                2 * bits(*n) + 3
+            ));
+        if !writable {
+            ui.weak(format!(
+                "The lab writes Shor's circuit for N below {}: larger ones are too big to write \
+                 out.",
+                1u64 << SHOR_MAX_WORK_BITS
+            ));
+        }
+        if button.clicked() {
+            write = program(*n, *a).ok();
+        }
+        let Some(report) = report else {
+            ui.weak("Run a program to read its outcomes here.");
+            return;
+        };
         let t = report.outcomes.num_bits;
         let readings = readings(&report.outcomes, *n, *a);
+        // The answer first, above the table, so it shows however narrow the panel is.
+        let pairs = factorisations(&readings);
+        if pairs.is_empty() {
+            ui.weak(format!("No outcome of this run factors {n}."));
+        } else {
+            let splits: Vec<String> = pairs.iter().map(|(p, q)| format!("{p} × {q}")).collect();
+            ui.label(
+                egui::RichText::new(format!("{n} = {}", splits.join(" = ")))
+                    .strong()
+                    .color(ui.visuals().warn_fg_color),
+            );
+        }
         egui::Grid::new("shor_readings")
             .num_columns(5)
             .striped(true)
@@ -657,6 +763,7 @@ fn shor_panel(ui: &mut egui::Ui, report: &Report, n: &mut u64, a: &mut u64, reve
             }
         ));
     });
+    write
 }
 
 /// The last run's outcomes, as bars.

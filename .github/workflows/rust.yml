@@ -1,0 +1,67 @@
+# The checks of CONTRIBUTING.md, section 2, on every pull request into `main` and every push to
+# it: formatting, lints, the tests in debug and in release, and the documentation. A pull request
+# whose run fails shows a red cross, and with `main`'s branch rule requiring this job (see
+# CONTRIBUTING.md, section 4) it cannot be merged until the run passes. Nothing is deployed or
+# changed.
+name: Rust
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+# A newer push to the same branch or pull request cancels the run still going for the older one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # No debug info in CI: it is only for debuggers, and it makes the build larger and slower.
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    # The lab's window toolkit (eframe, through winit) loads X11, Wayland and xkbcommon at run time,
+    # and no test opens a window. The headers are installed in case a build script asks for them
+    # through pkg-config. A fresh Ubuntu runner lacks them.
+    - name: Install the window toolkit's system libraries
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          pkg-config libwayland-dev libxkbcommon-dev
+
+    # The version pinned in rust-toolchain.toml, with its rustfmt and clippy, so CI lints with the
+    # same clippy as the local checks. The runner ships rustup.
+    - name: Install Rust
+      run: |
+        rustup toolchain install
+        rustc --version
+        cargo clippy --version
+
+    # Keeps compiled dependencies between runs, so only the two crates are rebuilt after the first.
+    - uses: Swatinem/rust-cache@v2
+
+    - name: Formatting
+      run: cargo fmt --check
+
+    - name: Lints
+      run: cargo clippy --all-targets --locked -- -D warnings
+
+    # Debug first: overflow checks and debug assertions are on.
+    - name: Tests
+      run: cargo test --locked
+
+    # Release too: it is the build the lab and the speed measurements run, so it must pass as well.
+    - name: Tests (release)
+      run: cargo test --release --locked
+
+    - name: Documentation
+      run: cargo doc --no-deps --locked

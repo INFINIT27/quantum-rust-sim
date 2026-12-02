@@ -17,6 +17,7 @@ the chip. They are compiled into the binary with `include_str!`, so nothing is r
 | `ghz.qsim` | Five qubits entangled together, using a register. |
 | `ramsey.qsim` | Loss of phase over 80 µs (`T2`) on the chip. |
 | `bernstein_vazirani.qsim` | A hidden 4-bit string found in one query. |
+| `grover.qsim` | Grover's search for `w = 11` among 16, derived as two reflections making a turn by `2θ`, `sin θ = 1/4`. An oracle and a diffusion, each built on `cccphase` (a phase controlled by three qubits), taken from the library with `use controlled.cccphase`. Ideal: `w` with probability `sin²(7θ) = 0.9613` after three steps. On the chip: about 0.15, since the three steps hold 102 two-qubit gates. |
 | `shor15.qsim` | Shor's algorithm factoring 15 with `a = 7`, written with custom gates, each from the ones above it: `toffoli` (from controlled phases), `cswap`, `times7_mod15` and `times4_mod15` (derived as bit rotations and a NOT, taking the work register whole), and `inverse_qft`, written with loops for a register of any size. The program itself is ten lines: phase estimation of multiplication by 7 mod 15 on three counting qubits. Peaks at `m = 0, 2, 4, 6`; the lab's Shor panel turns them into `3 × 5`. |
 
 ## Rules

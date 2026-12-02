@@ -1,0 +1,102 @@
+# arithmetic: adding and multiplying by constants, mod N, as Shor's algorithm needs.
+#
+#   use arithmetic.phi_add, arithmetic.c_phi_add, arithmetic.cc_phi_add
+#   use arithmetic.cc_add_mod, arithmetic.c_mult_mod
+#
+# Built in layers, each gate from the ones above it:
+#
+#   adding a constant -> adding a constant mod N -> multiplying by a constant mod N
+#
+# The registers, for N of n bits:
+# - x, n qubits: the number y to multiply.
+# - b, n + 1 qubits: an accumulator that starts and ends at 0. One bit more than N needs, so that
+#   b + A - N can go below zero and show it in its top bit.
+# - anc, 1 qubit: remembers whether a subtraction of N was undone. Starts and ends at 0.
+
+use controlled.cswap
+use fourier.qft, fourier.iqft
+
+# ---- Adding a constant --------------------------------------------------------------------------
+#
+# b is held in its Fourier form (`fourier`): qubit j turned by pi·b/2^j. Adding A turns each
+# qubit j further, by pi·A/2^j. The turns are only known mod 2 pi, and pi·2^m/2^j is a whole
+# number of turns for every j < m, so the sum is mod 2^m, as an m-bit register should be. A
+# negative A subtracts.
+
+# Add A to b, held in its Fourier form.
+gate phi_add(b[], A) {
+  for j in 0..len(b) { b[j].phase(pi*A/2^j) }
+}
+
+# Add A when c = 1.
+gate c_phi_add(c, b[], A) {
+  for j in 0..len(b) { c.controlled_phase(b[j], pi*A/2^j) }
+}
+
+# Add A when c1 = c2 = 1: a phase controlled by both (`controlled.ccphase`) on every qubit of b,
+# sharing the two CNOTs between them, which saves 2(m - 1) gates.
+gate cc_phi_add(c1, c2, b[], A) {
+  for j in 0..len(b) { c2.controlled_phase(b[j], pi*A/2^j/2) }
+  c1.cnot(c2)
+  for j in 0..len(b) { c2.controlled_phase(b[j], -pi*A/2^j/2) }
+  c1.cnot(c2)
+  for j in 0..len(b) { c1.controlled_phase(b[j], pi*A/2^j/2) }
+}
+
+# ---- Adding mod N -------------------------------------------------------------------------------
+#
+# Add A mod N to b when c1 = c2 = 1, for 0 <= b < N and 0 <= A < N, with b in its Fourier form
+# and anc at 0, which it is again at the end.
+#
+# 1. Add A, subtract N: b + A - N, between -N and N - 2. With N < 2^n and n + 1 bits, a value
+#    below zero wraps to 2^(n+1) + (b + A - N), at least 2^n, so its top bit is 1. A value at or
+#    above zero is below N < 2^n, so its top bit is 0. The top bit is the sign.
+# 2. Copy the sign into anc. The sign is a bit only outside the Fourier form, so iqft, CNOT, qft.
+# 3. If anc = 1, the subtraction went too far: add N back. Now b = (b + A) mod N.
+# 4. Put anc back to 0, without knowing it, from b alone. Subtract A: (b + A) mod N - A. If
+#    b + A < N (anc = 1), this is b, at least 0. If not (anc = 0), it is b - N, below 0. So
+#    anc = NOT sign, and flipping the sign bit, CNOT into anc, flipping back, clears anc. Then add
+#    A again.
+#
+# With a control at 0 every A step adds nothing: b - N < 0 sets anc, N is added back, and the
+# sign test, on b >= 0, clears anc. So b is left as it was.
+gate cc_add_mod(c1, c2, b[], anc, A, N) {
+  c1.cc_phi_add(c2, b, A)
+  b.phi_add(-N)
+  b.iqft
+  b[len(b) - 1].cnot(anc)
+  b.qft
+  anc.c_phi_add(b, N)
+  c1.cc_phi_add(c2, b, -A)
+  b.iqft
+  b[len(b) - 1].x
+  b[len(b) - 1].cnot(anc)
+  b[len(b) - 1].x
+  b.qft
+  c1.cc_phi_add(c2, b, A)
+}
+
+# ---- Multiplying mod N --------------------------------------------------------------------------
+#
+# When c = 1: x = y becomes x = A·y mod N, with b and anc at 0 before and after. A_inverse is the
+# number with A·A_inverse = 1 mod N, which exists when A shares no factor with N.
+#
+# 1. Into b, add A·y mod N, one bit of y at a time: y = sum of y_k·2^k, so
+#    A·y = sum of y_k·(A·2^k mod N) mod N. For each k, add the constant (A·2^k) % N when
+#    c = 1 and x[k] = 1.
+# 2. Swap x and b (b's top qubit is 0, as A·y mod N < 2^n). Now x = A·y, b = y.
+# 3. Take y back out of b: subtract A_inverse·x = A_inverse·A·y = y (mod N), the same way as
+#    step 1. Subtracting C mod N is adding N - C. So b = 0 again.
+#
+# Step 3 is why A_inverse is needed. Without it, b would still hold y at the end, entangled with
+# the answer: the multiplication would not be a gate on x alone, and in phase estimation the
+# leftover would hide the period. Clearing helpers this way is called uncomputation.
+gate c_mult_mod(c, x[], b[], anc, A, A_inverse, N) {
+  b.qft
+  for k in 0..len(x) { c.cc_add_mod(x[k], b, anc, (A * 2^k) % N, N) }
+  b.iqft
+  for k in 0..len(x) { c.cswap(x[k], b[k]) }
+  b.qft
+  for k in 0..len(x) { c.cc_add_mod(x[k], b, anc, (N - (A_inverse * 2^k) % N) % N, N) }
+  b.iqft
+}

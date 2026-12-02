@@ -226,6 +226,20 @@ fn a_power_binds_tightest_and_joins_from_the_right() {
 }
 
 #[test]
+fn a_remainder_binds_like_multiplication_and_joins_from_the_left() {
+    let arg = |source: &str| {
+        let program = parsed(&format!("a.rx({source})")).unwrap();
+        let Statement::Chain { calls, .. } = &program.statements[0] else {
+            panic!("expected a chain");
+        };
+        show(&calls[0].args[0])
+    };
+    assert_eq!(arg("2 * 7 % 4"), "((2 * 7) % 4)");
+    assert_eq!(arg("N - A*2^k % N"), "(N - ((A * (2 ^ k)) % N))");
+    assert_eq!(arg("1 + 9 % 4 % 3"), "(1 + ((9 % 4) % 3))");
+}
+
+#[test]
 fn indexes_are_expressions_and_len_reads_a_register() {
     let program = parsed("q[i + 1].cnot(q[len(q) - 1])").unwrap();
     let Statement::Chain { subject, calls, .. } = &program.statements[0] else {
