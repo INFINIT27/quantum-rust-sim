@@ -74,16 +74,21 @@ fn the_threaded_path_gives_the_same_amplitudes() {
 
 #[test]
 fn the_local_state_matches_its_definition() {
-    let v = random_amplitudes(&mut rng(4), 3);
-    for qubits in [vec![1], vec![0, 1], vec![2, 0], vec![1, 2]] {
+    // Every qubit and every ordered pair of five: one-qubit and two-qubit cases are written
+    // separately in the kernel, and the pair's order decides which bit is the more significant.
+    let n = 5;
+    let v = random_amplitudes(&mut rng(4), n);
+    let singles = (0..n).map(|q| vec![q]);
+    let pairs = (0..n).flat_map(|a| (0..n).filter(move |&b| b != a).map(move |b| vec![a, b]));
+    for qubits in singles.chain(pairs) {
         let sigma = local_state(&v, &qubits);
         let value = |i: usize| qubits.iter().fold(0, |acc, &q| (acc << 1) | ((i >> q) & 1));
         let rest = |i: usize| qubits.iter().fold(i, |acc, &q| acc & !(1 << q));
         for x in 0..sigma.size() {
             for y in 0..sigma.size() {
                 let mut expected = ZERO;
-                for i in (0..8).filter(|&i| value(i) == x) {
-                    for j in (0..8).filter(|&j| value(j) == y && rest(j) == rest(i)) {
+                for i in (0..1 << n).filter(|&i| value(i) == x) {
+                    for j in (0..1 << n).filter(|&j| value(j) == y && rest(j) == rest(i)) {
                         expected += v[i] * v[j].conj();
                     }
                 }

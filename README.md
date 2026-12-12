@@ -47,7 +47,7 @@ what to change there (**Edit here to**), and what lives elsewhere (**Not here**)
 | Directory | Go here to change |
 | --- | --- |
 | [`src/`](src/README.md) | Exports, the error type, tolerances shared by the layers |
-| [`src/physics/`](src/physics/README.md) | Physical constants; a qubit's thermal equilibrium |
+| [`src/physics/`](src/physics/README.md) | Physical constants; a qubit's thermal equilibrium; the `ZZ` coupling from two qubits' levels |
 | [`src/linalg/`](src/linalg/README.md) | Complex matrices and Pauli products |
 | [`src/circuit/`](src/circuit/README.md) | Gates, circuits, the layout in time |
 | [`src/noise/`](src/noise/README.md) | Channels, relaxation, readout, devices, compiling a noisy program |
@@ -55,6 +55,7 @@ what to change there (**Edit here to**), and what lives elsewhere (**Not here**)
 | [`src/lang/`](src/lang/README.md) | The language: lexer, parser, compiler into circuits, and its library of gates (`use fourier.qft`) |
 | [`tst/`](tst/README.md) | The tests, mirroring `src/` |
 | [`lab/`](lab/README.md) | The quantum lab: a desktop app that edits, draws and runs programs |
+| [`gpu/`](gpu/README.md) | The trajectory engine with its state on the GPU (up to 27 qubits on an RTX 4070 SUPER) |
 
 ## What it simulates
 
@@ -62,11 +63,11 @@ what to change there (**Edit here to**), and what lives elsewhere (**Not here**)
 | --- | --- | --- |
 | Energy loss and gain (`T1`), towards the thermal population | Master equation with decay and excitation; population from the canonical distribution | `noise/relaxation.rs`, `physics/thermal.rs` |
 | Loss of phase (`T2 ≤ 2·T1`) | Master equation with pure dephasing | `noise/relaxation.rs` |
-| Gate error | Depolarizing noise from the measured infidelity | `noise/device.rs`, `noise/channel.rs` |
+| Gate error | Depolarizing noise from the measured infidelity beyond relaxation, or from a published figure with relaxation's share taken out | `noise/device.rs`, `noise/channel.rs`, `noise/fidelity.rs` |
 | Miscalibrated gates | Unitary errors | `noise/channel.rs` |
-| Always-on coupling between neighbours | Schrödinger evolution under `(ħζ/4)·Z⊗Z` | `noise/channel.rs` |
+| Always-on coupling between neighbours | Schrödinger evolution under `(ħζ/4)·Z⊗Z`; `ζ` measured, or from the qubits' levels by perturbation theory | `noise/channel.rs`, `physics/coupling.rs` |
 | Misread measurements, failed resets | Classical flip probabilities | `noise/readout.rs`, `noise/model.rs` |
-| Idle time | Relaxation and coupling wherever a qubit waits | `noise/model.rs` |
+| Idle time | Relaxation and coupling wherever a qubit waits, including through a conditioned instruction that is skipped | `noise/model.rs` |
 
 Classical feedback (`when` in the language, `Instruction::When` in a circuit) acts on the recorded
 bits, readout errors included, as a real controller does. It is taken to act the moment the
@@ -95,20 +96,26 @@ c.wait(200ns) => out
 
 ## How fast
 
-`measure_speed`, release build, AMD Ryzen 7 7800X3D (8 cores, 16 threads), 32 GB, on 2026-11-28.
+`measure_speed`, release build, AMD Ryzen 7 7800X3D (8 cores, 16 threads), 32 GB, on 2026-12-11.
 A layer of `H`, a chain of `CNOT`s and a layer of `RY`, each gate followed by noise, then every
-qubit measured. One trajectory at a time, so each uses every core on its amplitudes.
+qubit measured. One trajectory at a time, so each uses every core on its amplitudes. The GPU
+column is the same circuit on the GPU engine ([`gpu/`](gpu/README.md)), NVIDIA GeForce RTX 4070
+SUPER.
 
-| Qubits | Operations | Time per trajectory |
-| --- | --- | --- |
-| 16 | 110 | 9 ms |
-| 20 | 138 | 79 ms |
-| 24 | 166 | 2.1 s |
-| 28 | 194 | 51 s |
+| Qubits | Operations | CPU, per trajectory | GPU, per trajectory |
+| --- | --- | --- | --- |
+| 16 | 110 | 4 ms | 11 ms |
+| 20 | 138 | 36 ms | 14 ms |
+| 24 | 166 | 1.35 s | 124 ms |
+| 26 | 180 | 8.0 s | 0.57 s |
+| 27 | 187 | 17.4 s | 1.07 s |
+| 28 | 194 | 39 s | (does not fit) |
 
 From 24 qubits up, each operation passes over hundreds of megabytes and the time is set by memory
-bandwidth. The general "state of the chosen qubits" sum in `engine/kernel.rs` is the first place
-to speed up.
+bandwidth, which the GPU has ten times more of. Below about 20 qubits the CPU is faster: the GPU
+engine waits for a read back at every measurement and noise step. On 2026-11-28, before the
+local-state sum was written separately for one and two qubits, the CPU took 9 ms, 79 ms, 2.1 s and
+51 s at 16, 20, 24 and 28 qubits.
 
 ## License
 

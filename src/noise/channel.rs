@@ -202,6 +202,55 @@ impl Channel {
         Channel::unitary(Matrix::diagonal(&[cis(-a), cis(a), cis(a), cis(-a)]))
     }
 
+    /// This channel, then `next`, on the same qubits: `ρ → next(self(ρ))`.
+    ///
+    /// With operators `Aᵢ` for `self` and `Bⱼ` for `next`,
+    /// `Σⱼ Bⱼ(Σᵢ Aᵢ ρ Aᵢ†)Bⱼ† = Σᵢⱼ (BⱼAᵢ) ρ (BⱼAᵢ)†`, so the operators of the two in turn are the
+    /// products `BⱼAᵢ`; they preserve probability, since
+    /// `Σᵢⱼ (BⱼAᵢ)†(BⱼAᵢ) = Σᵢ Aᵢ†(Σⱼ Bⱼ†Bⱼ)Aᵢ = Σᵢ Aᵢ†Aᵢ = I`. Two mixtures stay a mixture: `Uᵢ`
+    /// with probability `wᵢ`, then `Vⱼ` with probability `vⱼ`, is `VⱼUᵢ` with probability `wᵢvⱼ`.
+    ///
+    /// Errors if the two act on different numbers of qubits.
+    pub fn then(&self, next: &Channel) -> Result<Channel, Error> {
+        if next.qubits != self.qubits {
+            return Err(Error::WrongQubitCount {
+                expected: self.qubits,
+                given: next.qubits,
+            });
+        }
+        match (&self.form, &next.form) {
+            (
+                Form::Mixture {
+                    weights: w,
+                    unitaries: u,
+                    ..
+                },
+                Form::Mixture {
+                    weights: v,
+                    unitaries: x,
+                    ..
+                },
+            ) => {
+                let (mut weights, mut unitaries) = (Vec::new(), Vec::new());
+                for (wi, ui) in w.iter().zip(u) {
+                    for (vj, xj) in v.iter().zip(x) {
+                        weights.push(wi * vj);
+                        unitaries.push(xj * ui);
+                    }
+                }
+                Channel::mixture(&weights, unitaries)
+            }
+            _ => {
+                let (a, b) = (self.operators(), next.operators());
+                Channel::kraus(
+                    a.iter()
+                        .flat_map(|ai| b.iter().map(move |bj| bj * ai))
+                        .collect(),
+                )
+            }
+        }
+    }
+
     /// How many qubits it acts on.
     pub fn qubits(&self) -> usize {
         self.qubits
@@ -264,7 +313,7 @@ pub(crate) fn check_probabilities(probabilities: &[f64]) -> Result<(), Error> {
 }
 
 /// All `4ⁿ` Pauli products on `n` (1 or 2) qubits, product `[a][b]` at index `4a + b`.
-fn pauli_products(qubits: usize) -> Vec<Matrix> {
+pub(crate) fn pauli_products(qubits: usize) -> Vec<Matrix> {
     let singles: Vec<Matrix> = Pauli::ALL.iter().map(|p| p.matrix()).collect();
     if qubits == 1 {
         return singles;

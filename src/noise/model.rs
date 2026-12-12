@@ -29,9 +29,24 @@
 //!
 //! A conditioned instruction becomes its ops, each wrapped in [`Op::When`]: the gate and its
 //! depolarizing noise happen only when the condition holds. Its slot in time is reserved either
-//! way, so its qubits count as busy (no coupling) and relax for the slot's length, conditioned or
-//! not. When the gate does not run, the qubits do in fact idle, and their coupling to idle
-//! neighbours over that slot is left out: a fourth simplification, in the spirit of the second.
+//! way, because the layout is fixed before the run, when the outcome is not yet known.
+//!
+//! What its qubits do during the slot depends on the outcome. When the instruction runs, they are
+//! busy: no coupling (the second simplification), and for a measurement or reset no relaxation
+//! (the third). When it is skipped, they idle, so they pick up the coupling to linked idle
+//! neighbours and relax, like any idle qubit. Both cases are compiled, the idle one under the
+//! condition's negation: "runs unless the condition holds". The negation of `b₁ = v₁ ∧ b₂ = v₂`
+//! is not a list of terms, but it splits into cases of which exactly one holds
+//! ([`Condition::otherwise`]), each an ordinary condition, so the engines need nothing new. A
+//! skipped gate's qubits need no extra relaxation: a gate's relaxation is applied for its whole
+//! slot either way, and the relaxation after the ideal gate is the idle one (the first
+//! simplification).
+//!
+//! One case is left as it was, with the qubits counted as busy. The layout lets a later
+//! measurement overwrite a bit as soon as the instruction reading it has *started*
+//! ([`crate::circuit::lay_out`]); after that, an op placed later in the slot would read the new
+//! value rather than the one the controller decided on. From the moment such a measurement starts,
+//! the skipped instruction's coupling and idle relaxation are left out: a fourth simplification.
 
 use std::collections::HashMap;
 
@@ -318,10 +333,12 @@ impl NoiseModel {
         cuts.dedup();
         let piece_of = |t: f64| cuts.partition_point(|&c| c < t);
 
-        // busy[k][q]: qubit q is in a gate, measurement or reset during piece k (cuts[k]..cuts[k+1]).
+        // held[k][q]: the instruction holding qubit q during piece k (cuts[k]..cuts[k+1]), a gate,
+        // measurement or reset; `None` while it idles. Instructions on one qubit never overlap in
+        // time, so there is at most one.
         let pieces = cuts.len() - 1;
-        let mut busy = vec![vec![false; n]; pieces];
-        for (instruction, slot) in instructions.iter().zip(slots) {
+        let mut held: Vec<Vec<Option<usize>>> = vec![vec![None; n]; pieces];
+        for (i, (instruction, slot)) in instructions.iter().zip(slots).enumerate() {
             // A conditioned instruction holds its qubits whether or not it runs: the slot is
             // reserved before the run, when the outcome is not yet known.
             let occupies = matches!(
@@ -329,13 +346,34 @@ impl NoiseModel {
                 Instruction::Gate { .. } | Instruction::Measure { .. } | Instruction::Reset { .. }
             );
             if occupies {
-                for piece in &mut busy[piece_of(slot.start)..piece_of(slot.end)] {
+                for piece in &mut held[piece_of(slot.start)..piece_of(slot.end)] {
                     for q in instruction.qubits() {
-                        piece[q] = true;
+                        piece[q] = Some(i);
                     }
                 }
             }
         }
+        // How qubit q spends piece k: idle; busy whatever happens; or busy unless the condition
+        // of a conditioned instruction fails, in which case it idles (module documentation).
+        let status = |k: usize, q: usize| -> Hold {
+            let Some(i) = held[k][q] else {
+                return Hold::Idle;
+            };
+            let Some(condition) = instructions[i].condition() else {
+                return Hold::Busy;
+            };
+            // The record read at piece k must still be the one the instruction was decided on: a
+            // later measurement into one of its bits that has started by then breaks that.
+            let overwritten = instructions.iter().zip(slots).skip(i + 1).any(|(j, s)| {
+                matches!(j.action(), Instruction::Measure { bit, .. } if condition.bits().any(|b| b == *bit))
+                    && s.start <= cuts[k]
+            });
+            if overwritten {
+                Hold::Busy
+            } else {
+                Hold::UnlessSkipped(i, condition)
+            }
+        };
 
         // Instructions by start time; the sort is stable, so instructions starting together keep
         // circuit order, which on any one qubit is also time order.
@@ -367,21 +405,88 @@ impl NoiseModel {
                 break;
             }
             let length = cuts[k + 1] - t;
-            for q in (0..n).filter(|&q| !busy[k][q]) {
-                ops.push(relax(device, q, length)?);
+            for q in 0..n {
+                match status(k, q) {
+                    Hold::Idle => ops.push(relax(device, q, length)?),
+                    Hold::Busy => {}
+                    // A skipped gate's qubits already relax for its whole slot (above). A skipped
+                    // measurement or reset leaves its qubit idle, so it relaxes like one.
+                    Hold::UnlessSkipped(i, condition) => {
+                        if !matches!(instructions[i].action(), Instruction::Gate { .. }) {
+                            push_unless(&mut ops, &[condition], relax(device, q, length)?);
+                        }
+                    }
+                }
             }
             for link in &device.links {
-                let both_idle = link.a < n && link.b < n && !busy[k][link.a] && !busy[k][link.b];
-                if link.zz_rad_per_s != 0.0 && both_idle {
-                    ops.push(Op::Noise {
+                if link.zz_rad_per_s == 0.0 || link.a >= n || link.b >= n {
+                    continue;
+                }
+                // The coupling acts when both qubits idle: for each one held by a conditioned
+                // instruction, only in the records where that instruction is skipped.
+                let mut skipped: Vec<(usize, &Condition)> = Vec::new();
+                let mut both_can_idle = true;
+                for q in [link.a, link.b] {
+                    match status(k, q) {
+                        Hold::Idle => {}
+                        Hold::Busy => both_can_idle = false,
+                        Hold::UnlessSkipped(i, condition) => {
+                            if !skipped.iter().any(|&(j, _)| j == i) {
+                                skipped.push((i, condition));
+                            }
+                        }
+                    }
+                }
+                if both_can_idle {
+                    let coupling = Op::Noise {
                         channel: Channel::zz_coupling(link.zz_rad_per_s, length)?,
                         qubits: vec![link.a, link.b],
-                    });
+                    };
+                    let conditions: Vec<&Condition> = skipped.iter().map(|&(_, c)| c).collect();
+                    push_unless(&mut ops, &conditions, coupling);
                 }
             }
         }
         Ok((ops, timeline.end))
     }
+}
+
+/// How a qubit spends a piece of the timeline.
+enum Hold<'a> {
+    /// Nothing holds it.
+    Idle,
+    /// An instruction holds it in every run.
+    Busy,
+    /// Instruction `.0` holds it when its condition `.1` holds; otherwise it idles.
+    UnlessSkipped(usize, &'a Condition),
+}
+
+/// Push `op` to run only when every one of `conditions` fails; unconditioned if there are none.
+///
+/// "Every one fails" is `¬c₁ ∧ ¬c₂ ∧ …`. Each `¬cⱼ` is a list of cases of which exactly one holds
+/// when `cⱼ` fails ([`Condition::otherwise`]), so the conjunction holds exactly when one case of
+/// each list holds: the cases of the product, one choice from each list joined with
+/// [`Condition::and`]. Two products that differ in some choice cannot both hold, since the two
+/// choices from that list cannot, so exactly one runs when all conditions fail and none
+/// otherwise. A product asking a bit to be both values never holds and is left out.
+fn push_unless(ops: &mut Vec<Op>, conditions: &[&Condition], op: Op) {
+    let mut cases = vec![Condition::new(&[])];
+    for condition in conditions {
+        let negation = condition.otherwise();
+        cases = cases
+            .iter()
+            .flat_map(|case| negation.iter().map(move |n| case.and(n)))
+            .filter(Condition::can_hold)
+            .collect();
+    }
+    if conditions.is_empty() {
+        ops.push(op);
+        return;
+    }
+    ops.extend(cases.into_iter().map(|condition| Op::When {
+        condition,
+        op: Box::new(op.clone()),
+    }));
 }
 
 /// Qubit `q` relaxing for `seconds`, by the device's numbers.
