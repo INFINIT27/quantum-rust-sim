@@ -56,6 +56,46 @@ impl Condition {
         self.terms.iter().map(|&(bit, _)| bit)
     }
 
+    /// Conditions of which exactly one holds when `self` does not, and none when it does: its
+    /// negation, written as conditions of the same kind, so an op meant to run "unless `self`"
+    /// can be compiled into ordinary conditioned ops.
+    ///
+    /// `self` is `t₁ ∧ t₂ ∧ … ∧ tₘ`, so its negation is `¬t₁ ∨ ¬t₂ ∨ … ∨ ¬tₘ`: a disjunction, which
+    /// a list of terms cannot say. But a record that fails `self` has a *first* term it fails, and
+    /// sorting the records by which term that is splits the negation into cases that cannot
+    /// overlap:
+    ///
+    /// ```text
+    /// ¬(t₁ ∧ … ∧ tₘ) = ¬t₁  ∨  (t₁ ∧ ¬t₂)  ∨  (t₁ ∧ t₂ ∧ ¬t₃)  ∨ …  ∨  (t₁ ∧ … ∧ tₘ₋₁ ∧ ¬tₘ)
+    /// ```
+    ///
+    /// Each case is a list of terms again, and two cases differ on the term where the earlier one
+    /// fails and the later one holds, so at most one holds: an op placed under each of them runs
+    /// once when `self` fails, and never when it holds. With no terms, `self` always holds and
+    /// the list is empty. Cases that cannot hold (a bit asked to be both values) are left out.
+    pub fn otherwise(&self) -> Vec<Condition> {
+        (0..self.terms.len())
+            .map(|i| {
+                let mut terms = self.terms[..i].to_vec();
+                let (bit, value) = self.terms[i];
+                terms.push((bit, !value));
+                Condition { terms }
+            })
+            .filter(Condition::can_hold)
+            .collect()
+    }
+
+    /// Whether some record satisfies the condition: false exactly when a bit is asked to be both
+    /// 0 and 1.
+    pub fn can_hold(&self) -> bool {
+        self.terms.iter().all(|&(bit, value)| {
+            !self
+                .terms
+                .iter()
+                .any(|&(other, v)| other == bit && v != value)
+        })
+    }
+
     /// Whether the condition holds for a record of classical bits, bit `b` of `record` being
     /// classical bit `b`. A bit at or above 64 is not in a `u64` record and reads 0.
     pub fn holds(&self, record: u64) -> bool {

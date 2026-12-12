@@ -4,6 +4,77 @@ Day-by-day record of changes to `quantum-sim`, newest first. One `##` heading pe
 (`YYYY-MM-DD`), grouped under `Added` / `Changed` / `Removed` / `Fixed` / `Docs`. Each entry says
 what changed and why.
 
+## 2026-12-11
+
+### Added
+
+- **The trajectory engine on the GPU** (`gpu/`, a new crate in the workspace, with `wgpu`; the
+  owner chose a crate of its own so the library keeps its three dependencies). `GpuTrajectories`
+  implements `Engine`: the CPU engine's algorithm and random draws, with every pass over the state
+  in a compute shader (`kernels.wgsl`). Sums are cut the same way every time and finished in `f64`,
+  so a run depends only on its seed; amplitudes are `f32` (WGSL has no `f64`), and every
+  measurement and noise step renormalises, so rounding does not build up (derived in
+  `kernels.rs`). It agrees with the exact engine within five standard errors and makes the CPU
+  engine's draws exactly from the same seed. On an RTX 4070 SUPER it takes 124 ms per trajectory
+  at 24 qubits against the CPU's 1.5 s, and reaches 27 qubits, the most one storage buffer holds
+  there. Its tests need a GPU, so they are ignored by default and run with `--ignored`.
+- **A device from physics** (`physics/coupling.rs`, `Device::from_physics`). A link's `ZZ`
+  coupling `ζ` is worked out from the two qubits' frequencies, anharmonicities and exchange
+  coupling by second-order perturbation theory, `ζ = 2g²(α_A + α_B)/((Δ + α_A)(Δ − α_B))`,
+  derived step by step: it comes entirely through each qubit's second excited level, so it
+  vanishes for evenly spaced levels. Tested against the exact levels of the same Hamiltonian, the
+  error shrinking as `g²`. Each qubit's thermal population comes from its frequency and
+  temperature. `T1`, `T2`, readout and reset still come from measurement.
+- **A skipped conditioned instruction leaves its qubits idle** (`noise/model.rs`). Before, its
+  reserved slot counted them busy whether it ran or not, so a skipped gate's qubits missed their
+  coupling to idle neighbours, and a skipped measurement's or reset's qubit did not relax. Now
+  the idle case is compiled under the condition's negation, split into cases of which exactly one
+  holds (`Condition::otherwise`), so the engines need nothing new. One case stays as before, and
+  is stated as the fourth simplification: a bit overwritten while the instruction that read it
+  still runs.
+- **The average fidelity of a channel, and the Pauli twirl** (`noise/fidelity.rs`), the first
+  research-driven items. `F̄ = (Σ|Tr Kₖ|² + d)/(d(d + 1))`, derived from the fourth moments of a
+  uniformly random state using only its symmetries, and checked against an average over 20 000
+  random states. The Pauli twirl of any channel, derived, keeps `F̄` but turns a coherent error
+  into a stochastic one: the same small rotation repeated `N` times loses fidelity as `N²`, its
+  twirl as `N`, a ratio of about `N` (Tang et al., arXiv:2612.17296, found coherent errors failing
+  a code up to four times as often). `Channel::then` composes two channels.
+- **A published gate error no longer has to count relaxation twice** (`GateSpec::from_published`,
+  `Relaxation::average_infidelity`). A randomized-benchmarking figure already includes the
+  relaxation during the gate, which the model adds separately. Relaxation's share has a closed
+  form, `(1 − e^(−t/T1))/6 + (1 − e^(−t/T2))/3` (the thermal population drops out), and how it
+  combines with depolarizing noise is derived exactly, so the conversion makes a compiled gate's
+  total error equal the published figure, and refuses a figure below relaxation's share (Saad,
+  arXiv:2612.15947, found calibration-based simulators over-predicting hardware fidelity).
+
+### Changed
+
+- **A faster CPU kernel** (`engine/kernel.rs`, `engine/state.rs`). The local state of the qubits
+  a measurement or noise step acts on, the sum a trajectory spends most time in, is written
+  separately for one and for two qubits, adding only the entries it needs; a noise step's apply
+  and renormalisation are one pass instead of two; and a measurement's collapse runs through the
+  parallel kernel instead of a single-threaded loop. Per trajectory, `measure_speed` went from
+  10 ms to 8 ms at 16 qubits, 89 to 43 ms at 20, and 2.47 to 1.52 s at 24.
+- **The simulator's plan, rebuilt from that day's research.** The open simulator work now follows
+  recent arXiv papers that bear on it: calibration-based noise against real hardware (and not
+  counting relaxation twice in a published gate error), coherent errors against their Pauli
+  twirl, noise with memory (Brownian dephasing, echo against Ramsey `T2`), two qubits sharing a
+  reservoir, leakage, and biased and correlated gate noise. The owner chose to replace the
+  simulator's list with these, then asked for four of the replaced items to be built first (the
+  four above).
+- `CONTRIBUTING.md`: the GPU engine's dependency, its ignored tests, its place above the library,
+  and its error type for opening a GPU.
+
+### Removed
+
+- **Dropped from the simulator's plan** (nothing here was built):
+  - a decision time for feedback (`circuit/timing.rs`);
+  - relaxation during gates, interleaved with the gate's Hamiltonian, and coupling during gates
+    (the first two simplifications of `noise/model.rs`);
+  - reading measured qubits from the exact engine's final state instead of splitting histories;
+  - merging back-to-back idle relaxations, which make a chain of `n` CNOTs compile to about `n²`
+    ops.
+
 ## 2026-12-01
 
 ### Added
@@ -63,7 +134,9 @@ what changed and why.
 - **Working practice** (`CONTRIBUTING.md`, section 4), as the owner asked: work goes on a branch,
   never on `main`, and reaches `main` through a pull request merged in GitHub's UI once the CI job
   `checks` passes. It replaces "never commit or push; not yet a repository", since the folder is
-  now a GitHub repository. The steps from branch to merge are written out there.
+  now a GitHub repository. The steps from branch to merge are written out there, with the rule
+  on `main` as set up on GitHub: the `merge-prevention` ruleset (no deletion, no force push, a
+  pull request with one approval), with the owner on its bypass list.
 
 ### Fixed
 

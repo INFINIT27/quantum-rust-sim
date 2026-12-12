@@ -129,6 +129,28 @@ impl Relaxation {
         self.excited_population
     }
 
+    /// The average infidelity of relaxing for `seconds`: how much of a gate's measured error
+    /// relaxation alone explains, when the gate takes that long.
+    ///
+    /// The average fidelity is `F̄ = (Σₖ |Tr Kₖ|² + d)/(d(d + 1))` ([`crate::noise::fidelity`]).
+    /// The traces can be read off the map without its operators: `|Tr K|² = Σᵢⱼ K_ii·K_jj*`, and
+    /// `⟨i|K(|i⟩⟨j|)K†|j⟩ = K_ii·K_jj*`, so `Σₖ |Tr Kₖ|² = Σᵢⱼ ⟨i|E(|i⟩⟨j|)|j⟩`. From the map in
+    /// the module documentation: `|0⟩⟨0|` keeps `1 − p·r` of itself, `|1⟩⟨1|` keeps
+    /// `1 − (1 − p)·r`, and `|0⟩⟨1|` and `|1⟩⟨0|` keep `e` each, so the sum is `2 − r + 2e` and
+    ///
+    /// ```text
+    /// 1 − F̄ = 1 − (4 − r + 2e)/6 = (1 − e^(−t/T1))/6 + (1 − e^(−t/T2))/3
+    /// ```
+    ///
+    /// The equilibrium population `p` drops out: where the qubit relaxes to does not change how
+    /// much it is disturbed on average. Errors if `seconds` is negative or not finite.
+    pub fn average_infidelity(&self, seconds: f64) -> Result<f64, Error> {
+        let t = within("seconds", seconds, 0.0, f64::MAX)?;
+        // 1 − e^(−t/T), written with exp_m1 to stay accurate when t/T is small; zero for T = ∞.
+        let lost = |time: f64| -(-t / time).exp_m1();
+        Ok(lost(self.t1_s) / 6.0 + lost(self.t2_s) / 3.0)
+    }
+
     /// The channel of relaxing for `seconds`. See the module documentation for the derivation.
     /// Errors if `seconds` is negative or not finite.
     pub fn over(&self, seconds: f64) -> Result<Channel, Error> {

@@ -69,6 +69,6 @@ pub use engine::{Density, Engine, Estimate, Exact, ExactRun, Outcomes, State, Tr
 pub use error::Error;
 pub use linalg::{Complex, Matrix, Pauli, PauliProduct};
 pub use noise::{
-    Channel, Device, Form, GateSpec, Link, NoiseModel, Op, Program, QubitSpec, ReadoutError,
-    Relaxation,
+    Channel, Coupling, Device, Form, GateSpec, Link, NoiseModel, Op, Program, QubitPhysics,
+    QubitSpec, ReadoutError, Relaxation,
 };

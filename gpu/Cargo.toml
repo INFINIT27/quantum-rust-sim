@@ -1,0 +1,28 @@
+[package]
+name = "quantum-gpu"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.87"
+description = "The trajectory engine of quantum-sim with its state vector on the GPU."
+license = "MIT"
+publish = false
+
+# Unit tests live in `tst/`, pulled into their modules by `#[path]` stubs, as in the library. See
+# `tst/README.md`.
+autotests = false
+
+[lib]
+name = "quantum_gpu"
+path = "src/lib.rs"
+
+[dependencies]
+# The simulator: programs, noise, the `Engine` trait, and the random streams a run draws from.
+quantum-sim = { path = ".." }
+# Talking to the GPU: buffers, compute shaders, dispatches. A general tool: it knows nothing about
+# quantum computing. The same major version the lab's window toolkit already brings, so the
+# workspace builds one copy.
+wgpu = "30"
+# The same generator and streams as the CPU trajectory engine, so a GPU run makes the same random
+# choices from the same seed.
+rand = "0.8"
+rand_chacha = "0.3"

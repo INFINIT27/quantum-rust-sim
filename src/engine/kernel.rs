@@ -157,45 +157,89 @@ pub fn with_zero_at(k: usize, bit: usize) -> usize {
 /// The state of one or two `qubits` alone, from the pure state `v`: the 2×2 or 4×4 matrix
 /// `σ[x][y] = Σ_rest v(x, rest)·v(y, rest)*`, where `x` and `y` run over the values of the chosen
 /// qubits (the first listed the more significant bit) and `rest` over those of all others.
+///
+/// # Why it is written twice
+///
+/// The trajectory engine calls this before every measurement and every state-dependent noise step,
+/// so it is one of the two passes over the state that dominate a run (the other being
+/// [`apply`]). A version general over the number of qubits has to work out, for each term, which
+/// indices belong to it, and carries a 16-entry sum even for one qubit. Written for one qubit and
+/// for two, each term reads its two or four amplitudes at fixed offsets from a base index, and
+/// adds up only what it needs.
+///
+/// `σ` is Hermitian (`σ[y][x] = σ[x][y]*`, from swapping `x` and `y` in the sum), so only the
+/// diagonal and the entries above it are summed: 3 numbers of 4 for one qubit, 10 of 16 for two.
+/// The diagonal entries `Σ|v|²` are real, so they are summed as real numbers.
 pub fn local_state(v: &[Complex], qubits: &[usize]) -> Matrix {
-    let masks: Vec<usize> = qubits.iter().map(|q| 1usize << q).collect();
-    let mut sorted = qubits.to_vec();
-    sorted.sort_unstable();
-    let size = 1usize << qubits.len();
-    let index = |base: usize, x: usize| {
-        masks.iter().enumerate().fold(base, |i, (j, mask)| {
-            if (x >> (qubits.len() - 1 - j)) & 1 == 1 {
-                i | mask
-            } else {
-                i
-            }
-        })
-    };
+    match *qubits {
+        [q] => local_state_one(v, q),
+        [a, b] => local_state_two(v, a, b),
+        _ => unreachable!("every operation acts on one or two qubits, checked when built"),
+    }
+}
+
+/// [`local_state`] for one qubit `q`: with `v0 = v(base)` and `v1 = v(base + 2^q)` over every base
+/// whose bit `q` is clear, `σ = [[Σ|v0|², Σ v0·v1*], [·, Σ|v1|²]]`.
+fn local_state_one(v: &[Complex], q: usize) -> Matrix {
+    let mask = 1usize << q;
+    // (Σ|v0|², Σ|v1|², Σ v0·v1*)
+    let (p0, p1, c) = fixed_block_sum(
+        v.len() >> 1,
+        (0.0, 0.0, ZERO),
+        |s, t| (s.0 + t.0, s.1 + t.1, s.2 + t.2),
+        |k| {
+            let base = with_zero_at(k, q);
+            let (v0, v1) = (v[base], v[base | mask]);
+            (v0.norm_sqr(), v1.norm_sqr(), v0 * v1.conj())
+        },
+    );
+    let mut m = Matrix::zeros(2);
+    m.set(0, 0, Complex::new(p0, 0.0));
+    m.set(1, 1, Complex::new(p1, 0.0));
+    m.set(0, 1, c);
+    m.set(1, 0, c.conj());
+    m
+}
+
+/// [`local_state`] for two qubits, `a` the more significant bit of `x` and `y`: the four
+/// amplitudes of each base sit at `base`, `base + 2^b`, `base + 2^a` and `base + 2^a + 2^b`, which
+/// are `x = 0, 1, 2, 3`.
+fn local_state_two(v: &[Complex], a: usize, b: usize) -> Matrix {
+    let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+    let offsets = [0, 1usize << b, 1usize << a, (1usize << a) | (1usize << b)];
+    // The upper triangle, row by row: (0,0) (0,1) (0,2) (0,3) (1,1) (1,2) (1,3) (2,2) (2,3) (3,3).
+    const PAIRS: [(usize, usize); 10] = [
+        (0, 0),
+        (0, 1),
+        (0, 2),
+        (0, 3),
+        (1, 1),
+        (1, 2),
+        (1, 3),
+        (2, 2),
+        (2, 3),
+        (3, 3),
+    ];
     let totals = fixed_block_sum(
-        v.len() >> qubits.len(),
-        [ZERO; 16],
+        v.len() >> 2,
+        [ZERO; 10],
         |mut s, t| {
-            for (a, b) in s.iter_mut().zip(t) {
-                *a += b;
+            for (x, y) in s.iter_mut().zip(t) {
+                *x += y;
             }
             s
         },
         |k| {
-            let base = sorted.iter().fold(k, |i, &q| with_zero_at(i, q));
-            let mut out = [ZERO; 16];
-            for x in 0..size {
-                for y in 0..size {
-                    out[x * size + y] = v[index(base, x)] * v[index(base, y)].conj();
-                }
-            }
-            out
+            // Insert the zero at the lower bit first, so the higher bit's position is unchanged.
+            let base = with_zero_at(with_zero_at(k, lo), hi);
+            let w = offsets.map(|o| v[base | o]);
+            PAIRS.map(|(x, y)| w[x] * w[y].conj())
         },
     );
-    let mut m = Matrix::zeros(size);
-    for x in 0..size {
-        for y in 0..size {
-            m.set(x, y, totals[x * size + y]);
-        }
+    let mut m = Matrix::zeros(4);
+    for ((x, y), total) in PAIRS.into_iter().zip(totals) {
+        m.set(x, y, total);
+        m.set(y, x, total.conj());
     }
     m
 }

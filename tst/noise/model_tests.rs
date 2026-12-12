@@ -270,3 +270,127 @@ fn a_gate_that_does_not_run_still_spends_its_time() {
         .iter()
         .any(|op| matches!(op, Op::When { op, .. } if matches!(**op, Op::Gate { .. }))));
 }
+
+/// Qubits 0 and 1 in `|+⟩`, linked with coupling `zeta`; qubit 2 sets classical bit 0 to 1 when
+/// `set_bit`, else leaves it 0; then qubit 1 gets an `RX` of length `slot`, conditioned on bit 0
+/// reading 1. `|+⟩` is an eigenstate of `X`, so the `RX` only adds a global phase: the one thing
+/// that differs between running and skipping it is whether the pair couples during the slot.
+fn coupling_around_a_conditioned_gate(set_bit: bool, zeta: f64, slot: f64) -> f64 {
+    let mut d = device(
+        3,
+        Relaxation::none(),
+        &[(GateKind::H, 0.0), (GateKind::X, 0.0), (GateKind::Rx, slot)],
+    );
+    d.links.push(Link {
+        a: 0,
+        b: 1,
+        zz_rad_per_s: zeta,
+    });
+    let model = NoiseModel::for_device(d).unwrap();
+    let mut c = Circuit::new(3, 1);
+    c.h(0).unwrap().h(1).unwrap();
+    if set_bit {
+        c.x(2).unwrap();
+    }
+    c.measure(2, 0).unwrap();
+    c.when(
+        Condition::is_one(0),
+        Instruction::Gate {
+            gate: crate::circuit::Gate::Rx(0.7),
+            qubits: vec![1],
+        },
+    )
+    .unwrap();
+    let x0 = PauliProduct::new(&[(0, Pauli::X)]).unwrap();
+    Exact
+        .expectations(&model.compile(&c).unwrap(), &[x0])
+        .unwrap()[0]
+        .value
+}
+
+#[test]
+fn a_skipped_gate_leaves_its_qubit_idle_and_coupled_to_its_neighbour() {
+    // Skipped, qubit 1 idles through the slot next to idle qubit 0, so the pair couples for the
+    // slot's length: ⟨X₀⟩ = cos(ζt/2), as in `linked_qubits_idling_together_pick_up_their_coupling`.
+    // Run, the gate holds qubit 1 and there is no coupling: ⟨X₀⟩ = 1.
+    let (zeta, slot) = (2.0 * PI * 100e3, 2e-6);
+    let skipped = coupling_around_a_conditioned_gate(false, zeta, slot);
+    assert!(
+        (skipped - (zeta * slot / 2.0).cos()).abs() < 1e-12,
+        "{skipped}"
+    );
+    let ran = coupling_around_a_conditioned_gate(true, zeta, slot);
+    assert!((ran - 1.0).abs() < 1e-12, "{ran}");
+}
+
+#[test]
+fn a_skipped_reset_leaves_its_qubit_to_relax() {
+    // |1⟩, then a reset of length t conditioned on a bit that reads 0, then a measurement.
+    // Skipped, the qubit idles for t and decays: P(1) = e^(−t/T1). Run, it reads 0.
+    let (t1, slot) = (40e-6, 10e-6);
+    let mut d = device(
+        2,
+        Relaxation::new(t1, t1, 0.0).unwrap(),
+        &[(GateKind::X, 0.0)],
+    );
+    d.reset_seconds = slot;
+    let model = NoiseModel::for_device(d).unwrap();
+    for (set_bit, expected) in [(false, (-slot / t1).exp()), (true, 0.0)] {
+        let mut c = Circuit::new(2, 2);
+        c.x(0).unwrap();
+        if set_bit {
+            c.x(1).unwrap();
+        }
+        c.measure(1, 1)
+            .unwrap()
+            .when(Condition::is_one(1), Instruction::Reset { qubit: 0 })
+            .unwrap()
+            .measure(0, 0)
+            .unwrap();
+        let p = Exact
+            .outcomes(&model.compile(&c).unwrap())
+            .unwrap()
+            .probability_bit_is_one(0);
+        assert!((p - expected).abs() < 1e-12, "set_bit {set_bit}: {p}");
+    }
+}
+
+#[test]
+fn a_bit_overwritten_during_a_conditioned_gate_does_not_unskip_it() {
+    // The RX on qubit 1 (length 2t) runs when bit 0 reads 0, which it does at time 0. Qubit 2 is
+    // flipped (length t) and measured into bit 0 at t, overwriting it with 1 while the RX still
+    // runs. The RX ran, so there must be no coupling at all; an op for "skipped" placed after t
+    // would read the new 1 and wrongly couple the pair for the second half.
+    let (zeta, t) = (2.0 * PI * 100e3, 2e-6);
+    let mut d = device(
+        3,
+        Relaxation::none(),
+        &[
+            (GateKind::H, 0.0),
+            (GateKind::X, t),
+            (GateKind::Rx, 2.0 * t),
+        ],
+    );
+    d.links.push(Link {
+        a: 0,
+        b: 1,
+        zz_rad_per_s: zeta,
+    });
+    let model = NoiseModel::for_device(d).unwrap();
+    let mut c = Circuit::new(3, 1);
+    c.h(0).unwrap().h(1).unwrap();
+    c.when(
+        Condition::is_zero(0),
+        Instruction::Gate {
+            gate: crate::circuit::Gate::Rx(0.7),
+            qubits: vec![1],
+        },
+    )
+    .unwrap();
+    c.x(2).unwrap().measure(2, 0).unwrap();
+    let program = model.compile(&c).unwrap();
+    assert!((program.seconds - 2.0 * t).abs() < 1e-18);
+    let x0 = PauliProduct::new(&[(0, Pauli::X)]).unwrap();
+    let value = Exact.expectations(&program, &[x0]).unwrap()[0].value;
+    assert!((value - 1.0).abs() < 1e-12, "{value}");
+}

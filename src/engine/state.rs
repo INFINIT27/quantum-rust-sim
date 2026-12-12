@@ -126,15 +126,12 @@ impl State {
     pub fn measure(&mut self, qubit: usize, u: f64) -> bool {
         let p1 = self.probability_of_one(qubit);
         let outcome = u < p1;
-        let keep = 1usize << qubit;
-        let scale = 1.0 / (if outcome { p1 } else { 1.0 - p1 }).sqrt();
-        for (k, z) in self.amplitudes.iter_mut().enumerate() {
-            *z = if ((k & keep) != 0) == outcome {
-                *z * scale
-            } else {
-                ZERO
-            };
-        }
+        // Keeping one outcome's amplitudes, divided by `√P(outcome)`, and zeroing the other's is
+        // the 2×2 matrix `diag(s, 0)` or `diag(0, s)` on the qubit, so the kernel does it in one
+        // pass, on every core for a large state.
+        let s = Complex::new(1.0 / (if outcome { p1 } else { 1.0 - p1 }).sqrt(), 0.0);
+        let keep = if outcome { [ZERO, s] } else { [s, ZERO] };
+        kernel::apply_one(&mut self.amplitudes, qubit, &Matrix::diagonal(&keep));
         outcome
     }
 
@@ -171,8 +168,9 @@ impl State {
         // last operator that can happen.
         let (index, p) =
             choice.unwrap_or_else(|| (last_possible, probability(&operators[last_possible])));
-        kernel::apply(&mut self.amplitudes, qubits, &operators[index]);
-        kernel::scale(&mut self.amplitudes, 1.0 / p.sqrt());
+        // `Kψ/√p` is `(K/√p)ψ`: dividing the small matrix instead of the state saves a pass.
+        let renormalised = operators[index].scaled(Complex::new(1.0 / p.sqrt(), 0.0));
+        kernel::apply(&mut self.amplitudes, qubits, &renormalised);
         index
     }
 }

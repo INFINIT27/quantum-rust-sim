@@ -15,7 +15,7 @@ this system, so the code is also the textbook.
   physics or a mathematical fact, worked out here into the formula the code uses. Nothing enters
   as a ready-made result: a formula, a parameterisation, a convention or an algorithm taken whole
   from elsewhere is a step the owner did not get to learn. The laws in use so far:
-  - the Schrödinger equation (`circuit/gate.rs`, `noise/channel.rs`);
+  - the Schrödinger equation (`circuit/gate.rs`, `noise/channel.rs`, `physics/coupling.rs`);
   - the Born rule (`engine/state.rs`);
   - the Lindblad master equation (`noise/relaxation.rs`);
   - the canonical distribution (`physics/thermal.rs`).
@@ -31,10 +31,11 @@ this system, so the code is also the textbook.
   that demonstrates it after the physics it shows (for example
   `a_ramsey_experiment_loses_contrast_at_t2`). When reporting work to the owner, explain what was
   built and why it works, not only that it passes.
-- **Dependencies are general tools only:** complex arithmetic, random numbers, threads, and, for
-  the lab app alone (`lab/`), a window and UI toolkit. A library that brings physics or quantum
+- **Dependencies are general tools only:** complex arithmetic, random numbers, threads; for
+  the lab app alone (`lab/`), a window and UI toolkit; and for the GPU engine alone (`gpu/`), a
+  GPU interface (`wgpu`). A library that brings physics or quantum
   computing with it would skip the part we are here to build, so it does not belong. The
-  simulator library (`src/`) keeps to the first three, so it builds without any UI.
+  simulator library (`src/`) keeps to the first three, so it builds without any UI or GPU.
 - **Cite each law's original source**, in full: authors, year, title, journal, volume, pages and
   DOI. Cite it where the law is used. A result we derived is not cited; its derivation is right
   there.
@@ -67,8 +68,11 @@ this system, so the code is also the textbook.
   cargo doc --no-deps
   ```
 
-  Run in the project root, they cover the whole workspace: the library and the lab app (`lab/`),
-  both default members. The toolchain is pinned in `rust-toolchain.toml`, so every machine lints
+  Run in the project root, they cover the whole workspace: the library, the lab app (`lab/`) and
+  the GPU engine (`gpu/`), all default members. The GPU engine's tests need a GPU, which the
+  GitHub runner lacks, so they are `#[ignore]`d; run them with
+  `cargo test --release -p quantum-gpu -- --ignored` whenever `gpu/` changes.
+  The toolchain is pinned in `rust-toolchain.toml`, so every machine lints
   with the same clippy.
   GitHub runs the same five checks on every pull request into `main`
   ([`.github/workflows/rust.yml`](.github/workflows/rust.yml), job `checks`), on Linux. That
@@ -105,10 +109,12 @@ this system, so the code is also the textbook.
   mod tests;
   ```
 - **Layers depend downwards only:** `engine` → `noise` → `circuit` → `linalg`, with `physics` used
-  by `noise`, and `lang` above `circuit`. The lab app (`lab/`) is a separate crate above the whole
-  library; nothing in the library reads it.
+  by `noise`, and `lang` above `circuit`. The lab app (`lab/`) and the GPU engine (`gpu/`) are
+  separate crates above the whole
+  library; nothing in the library reads them.
 - **One error type,** `Error`. Every fallible constructor checks its inputs and returns a `Result`;
-  a value that exists is valid.
+  a value that exists is valid. The GPU engine runs programs with the same `Error`; only opening
+  a GPU, which the library knows nothing of, has its own (`GpuError`).
 - **Every public item is documented** (`#![warn(missing_docs)]`). The README explains why a
   directory exists; the doc comments explain the API and hold the derivations.
 - **Reproducible:** a sum over a state uses `kernel::fixed_block_sum`, and every random choice
@@ -124,9 +130,13 @@ this system, so the code is also the textbook.
   records what was reviewed and why it went in.
   - Commit and push only when the owner asks. Otherwise leave the change uncommitted in the
     working tree for the owner to review.
-  - **The approval check.** A rule on `main` in GitHub's settings requires a pull request, and
-    requires the CI job `checks` to pass before the merge button works. So a change that breaks
-    a check cannot reach `main`, even by accident.
+  - **The rule on `main`.** A ruleset in GitHub's settings (`merge-prevention`) blocks deleting
+    `main` and force-pushing to it, and requires a pull request with one approving review. The
+    owner is on its bypass list ("always allow"). That lets the owner merge their own pull
+    requests, which GitHub never lets an author approve, but it also lets a push to `main`
+    through. So branching first is a habit to keep, not something GitHub enforces for the owner.
+    Wait for the CI job `checks` to pass before merging with the bypass: the bypass skips the
+    approval, and the checks are what still guards `main`.
 
   From a change to a merged pull request:
 

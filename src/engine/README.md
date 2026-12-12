@@ -4,9 +4,10 @@
 > error, up to 12 qubits; the reference) and `Trajectories` (random pure-state runs, up to 30
 > qubits, the same result from the same seed on any thread count), the `Engine` trait they share,
 > and the kernels both use.
-> **Edit here to:** speed up a kernel, change a limit, add an engine (for example on the GPU),
+> **Edit here to:** speed up a kernel, change a limit, add an engine,
 > change what a run reports.
-> **Not here:** what the noise is, in [`../noise/`](../noise/README.md).
+> **Not here:** what the noise is, in [`../noise/`](../noise/README.md). The same trajectory
+> engine on the GPU, in [`../../gpu/`](../../gpu/README.md).
 
 ## What lives here
 
@@ -14,8 +15,8 @@
 | --- | --- |
 | `mod.rs` | Declares the layer and exports its types. |
 | `constants.rs` | The size limits and how work is divided between threads. |
-| `kernel.rs` | A 2×2 or 4×4 matrix applied in place to chosen qubits; the state of one or two qubits alone; sums in fixed blocks. |
-| `state.rs` | `State`: gates, measurement by the Born rule, reset, expectation values, and one channel operator drawn at random. |
+| `kernel.rs` | A 2×2 or 4×4 matrix applied in place to chosen qubits; the state of one or two qubits alone, written separately for one and for two (the passes a run spends most time in); sums in fixed blocks. |
+| `state.rs` | `State`: gates, measurement by the Born rule (the collapse a 2×2 matrix through the kernel), reset, expectation values, and one channel operator drawn at random (applied and renormalised in one pass). |
 | `density.rs` | `Density`, stored as a state of `2n` qubits so the same kernels apply; channels, outcomes, reduction to some qubits, purity. |
 | `backend.rs` | `Engine`, `Outcomes`, `Estimate`. |
 | `exact.rs` | `Exact`: one density matrix per record of the classical bits, readout error included at each measurement (derived), merged when records agree; conditioned ops act on the histories whose record satisfies them. |
@@ -50,7 +51,8 @@ the doc comments.
 
 ## Tests
 
-`../../tst/engine/`: kernels against full matrices, including on threads; both state types against
+`../../tst/engine/`: kernels against full matrices, including on threads; the local state against its
+definition on every qubit and ordered pair; both state types against
 full-matrix algebra; the exact engine's histories and readout; the trajectory engine against the
 exact one within five standard errors, its reproducibility, and an ignored speed measurement.
 
