@@ -3,8 +3,8 @@
 A quantum computer simulated on this machine, noise included, built from the physics up, and a
 quantum programming language that compiles into it. The language has its syntax, parser and
 compiler, with classical feedback (`when`). The quantum lab (`lab/`) is a desktop app that edits a
-program, draws its circuit as it is typed, and runs it, ideal or noisy. Device files and a
-command-line runner come next.
+program, draws its circuit as it is typed, and runs it, ideal or noisy. A device file describes
+the hardware as text, and `qsim` runs a program file on one from the command line.
 
 Nothing here talks to hardware. The system is built from the ground up, from direct physics and
 mathematics, so that it can be learned by building it. Every formula is derived in the
@@ -27,12 +27,16 @@ cargo doc --no-deps --open      # the API, with a worked example on the front pa
 cargo test --release -- --ignored measure_speed --nocapture   # the speed measurement
 cargo run --release -p quantum-lab                             # the quantum lab: write, draw, run
 cargo test --release -p quantum-lab -- --ignored the_program_for_21   # Shor's circuit factoring 21
+cargo run --release -p quantum-run -- lab/src/examples/teleport.qsim \
+    --device cli/devices/three_qubit_chip.qdev            # a program on a device file
+cargo run --release -p quantum-run -- experiment ghz --sizes 2,8,16,24,27   # every engine to its limit
 ```
 
 The flow is program text → circuit → noise model → program → engine:
 
 ```rust
 let circuit = lang::compile(source)?.circuit;   // or built in Rust with `Circuit::new`
+let device = lang::read_device(device_text)?;   // a device file; or a `Device` built in Rust
 let model = NoiseModel::for_device(device)?;   // or NoiseModel::none(), or built by hand
 let program = model.compile(&circuit)?;         // gates and noise in time order
 let exact = Exact.outcomes(&program)?;                                // up to 12 qubits
@@ -52,10 +56,11 @@ what to change there (**Edit here to**), and what lives elsewhere (**Not here**)
 | [`src/circuit/`](src/circuit/README.md) | Gates, circuits, the layout in time |
 | [`src/noise/`](src/noise/README.md) | Channels, relaxation, readout, devices, compiling a noisy program |
 | [`src/engine/`](src/engine/README.md) | The exact and trajectory engines and their kernels |
-| [`src/lang/`](src/lang/README.md) | The language: lexer, parser, compiler into circuits, and its library of gates (`use fourier.qft`) |
+| [`src/lang/`](src/lang/README.md) | The language: lexer, parser, compiler into circuits, and its library of gates (`use fourier.qft`); device files (`.qdev`), the hardware as text |
 | [`tst/`](tst/README.md) | The tests, mirroring `src/` |
 | [`lab/`](lab/README.md) | The quantum lab: a desktop app that edits, draws and runs programs |
 | [`gpu/`](gpu/README.md) | The trajectory engine with its state on the GPU (up to 27 qubits on an RTX 4070 SUPER) |
+| [`cli/`](cli/README.md) | `qsim`, the command-line runner: a program file on a device file, with any engine; example device files |
 
 ## What it simulates
 

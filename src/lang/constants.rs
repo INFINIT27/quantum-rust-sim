@@ -17,3 +17,19 @@
 /// **If it changes:** larger lets a mistyped bound stall the lab for longer before it is
 /// reported; smaller than a few thousand rejects real programs, such as a QFT on 30 qubits.
 pub const MAX_EXPANSION_STEPS: usize = 100_000;
+
+/// The most qubits a device file may describe.
+///
+/// **Why it exists:** a qubit block can name a range (`qubit 0..5 { … }`), and a mistyped bound
+/// (`0..5000000`) would otherwise build millions of qubit descriptions before anything else
+/// is checked. A clear error at the range is better.
+///
+/// **Why this value:** the engines run at most 30 qubits (31 on the GPU), but a device file may
+/// describe a whole chip of which a program uses the first few, and published chips reach a few
+/// hundred qubits. 1024 holds any of them and costs nothing to check.
+///
+/// **Used by:** `device_file.rs`, for every qubit index and range.
+///
+/// **If it changes:** smaller rejects the description of a large real chip; larger only delays
+/// the error for a mistyped range.
+pub const MAX_DEVICE_QUBITS: usize = 1024;

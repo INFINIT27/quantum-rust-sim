@@ -14,7 +14,8 @@
 //! - [`noise`]: channels, relaxation, readout error, devices, and compiling a noisy [`Program`].
 //! - [`engine`]: [`Exact`] (density matrix, up to 12 qubits, the reference) and [`Trajectories`]
 //!   (random pure-state runs, up to 30 qubits).
-//! - [`lang`]: the language, program text compiled into a [`Circuit`].
+//! - [`lang`]: the language, program text compiled into a [`Circuit`]; and device files, text
+//!   read into a [`Device`].
 //!
 //! # Example
 //!

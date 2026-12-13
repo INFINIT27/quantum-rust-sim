@@ -68,10 +68,11 @@ this system, so the code is also the textbook.
   cargo doc --no-deps
   ```
 
-  Run in the project root, they cover the whole workspace: the library, the lab app (`lab/`) and
-  the GPU engine (`gpu/`), all default members. The GPU engine's tests need a GPU, which the
-  GitHub runner lacks, so they are `#[ignore]`d; run them with
-  `cargo test --release -p quantum-gpu -- --ignored` whenever `gpu/` changes.
+  Run in the project root, they cover the whole workspace: the library, the lab app (`lab/`), the
+  GPU engine (`gpu/`) and the runner (`cli/`), all default members. Tests that need a GPU, which the
+  GitHub runner lacks, are `#[ignore]`d; run them with
+  `cargo test --release -p quantum-gpu -p quantum-run -- --ignored` whenever `gpu/` or `cli/`
+  changes.
   The toolchain is pinned in `rust-toolchain.toml`, so every machine lints
   with the same clippy.
   GitHub runs the same five checks on every pull request into `main`
@@ -109,7 +110,8 @@ this system, so the code is also the textbook.
   mod tests;
   ```
 - **Layers depend downwards only:** `engine` → `noise` → `circuit` → `linalg`, with `physics` used
-  by `noise`, and `lang` above `circuit`. The lab app (`lab/`) and the GPU engine (`gpu/`) are
+  by `noise`, and `lang` above `circuit` (and, for device files, above `noise` and `physics`). The
+  lab app (`lab/`), the GPU engine (`gpu/`) and the runner (`cli/`) are
   separate crates above the whole
   library; nothing in the library reads them.
 - **One error type,** `Error`. Every fallible constructor checks its inputs and returns a `Result`;

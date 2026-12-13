@@ -1,0 +1,97 @@
+# `cli/` — the command-line runner, `qsim`
+
+> **Purpose:** Run a program file on a device file from the command line, with any of the three
+> engines, and print the outcomes and expectations; and `qsim experiment ghz`, an experiment that
+> takes every engine to its limits.
+> **Edit here to:** add an option, change what a run prints, add an example device file or an
+> experiment.
+> **Not here:** the language and device files, in [`../src/lang/`](../src/lang/README.md); the
+> engines, in [`../src/engine/`](../src/engine/README.md) and [`../gpu/`](../gpu/README.md).
+
+A crate of its own in the workspace (`../Cargo.toml`), because it offers the GPU engine, which
+lives in `quantum-gpu`; the library knows nothing of either. It is a default member, so the checks
+run in the project root cover it.
+
+```bash
+cargo run --release -p quantum-run -- lab/src/examples/teleport.qsim \
+    --device cli/devices/three_qubit_chip.qdev --engine trajectories --shots 20000 --expect "Z(c)"
+```
+
+```text
+program  lab/src/examples/teleport.qsim
+device   cli/devices/three_qubit_chip.qdev
+engine   trajectories (20000 shots, seed 1)
+size     3 qubits, 3 bits, 10 instructions
+
+outcome (m0 m1 out)  probability
+0 0 1                0.1810 ± 0.0027
+…
+
+expectation  value
+Z(c)         -0.4449 ± 0.0063
+```
+
+`qsim --help` lists the options. Without `--device` the run is ideal, without noise; without
+`--engine` it is exact. Errors name their file, line and column (`teleport.qsim:3:7: …`), and
+the command then exits with status 1.
+
+## The GHZ experiment: how far it goes
+
+`qsim experiment ghz` prepares a GHZ state of `n` qubits, lets every qubit dephase for 5 µs with
+`T2 = 100 µs`, and reads `⟨X⊗…⊗X⟩`, predicted to be `e^(−n·t/T2)` (derived in
+`src/experiment.rs`): a GHZ state dephases `n` times as fast as one qubit. Every size goes through
+the language and a device file, on each engine, up to the largest it holds.
+
+Release build, AMD Ryzen 7 7800X3D (16 threads, 32 GB) and NVIDIA GeForce RTX 4070 SUPER, on
+2026-12-12; time per trajectory (per run, for the exact engine):
+
+| Qubits | CPU state | Predicted | Exact | CPU trajectories | GPU trajectories |
+| --- | --- | --- | --- | --- | --- |
+| 2 | 64 B | 0.9048 | 0.9048, 17 µs | 0.898 ± 0.015, 1.1 µs | the same, 0.71 ms |
+| 8 | 4 KiB | 0.6703 | 0.6703, 7.9 ms | 0.641 ± 0.021, 3.5 µs | the same, 1.9 ms |
+| 12 | 64 KiB | 0.5488 | 0.5488, 2.6 s | 0.510 ± 0.021, 54 µs | the same, 3.4 ms |
+| 16 | 1 MiB | 0.4493 | over 12 qubits | 0.411 ± 0.019, 0.66 ms | the same, 3.5 ms |
+| 20 | 16 MiB | 0.3679 | | 0.337 ± 0.016, 12 ms | the same, 6.0 ms |
+| 24 | 256 MiB | 0.3012 | | 0.279 ± 0.014, 0.67 s | the same, 60 ms |
+| 26 | 1 GiB | 0.2725 | | 0.254 ± 0.036, 4.1 s | the same, 0.22 s |
+| 27 | 2 GiB | 0.2592 | | 0.233 ± 0.035, 9.4 s | the same, 0.83 s |
+| 28 | 4 GiB | 0.2466 | | 0.233 ± 0.060 (16 shots, seed 2), 18 s; seed 1, 8 shots: 0.058 ± 0.058 | over 27 qubits |
+| 30 | 16 GiB | 0.2231 | | 0.053 ± 0.053 (8 shots), 78 s | |
+
+400 shots up to 24 qubits, 50 at 26 and 27, 8 at 28 and 30 (seed 1 unless stated). What it shows:
+
+- **Every engine agrees with the prediction** within five standard errors at every size, and the
+  GPU makes exactly the CPU engine's draws, so it prints the same estimates.
+- **Each qubit doubles the cost** once the state is past the caches: the CPU from 20 qubits on
+  (12 ms, then 0.67 s at 24 and 78 s at 30, where one state is half the machine's memory), the
+  exact engine four times over per qubit (`4ⁿ`: 2.6 s at 12, its limit).
+- **The GPU wins from about 20 qubits** (11 to 19 times faster from 24 to 27) and loses below 16,
+  where each step's wait for the card costs more than the step.
+- **One seed, sizes that move together:** with seed 1 every estimate is a little low, with seed 3
+  every one a little high. The sizes share their random streams, so their errors are not
+  independent. Comparing seeds, not sizes, shows the scatter.
+- **A shot is 0 or a fixed value.** The trajectory engine unravels dephasing into jumps: if any
+  qubit jumps, the shot collapses to `|1…1⟩` and reads 0; if none does, it reads `2E/(1 + E²)`
+  with `E = e^(−n·t/T2)`, which happens with probability `(1 + E²)/2`. The average is `E`, as
+  derived, but the spread is large, and with 8 shots the standard error is itself poorly known:
+  at 28 and 30 qubits seed 1 drew one non-zero shot in eight (2.4% likely), in both rows because
+  they share their draws. Run again with seed 2 and 16 shots, 28 qubits gave eight non-zero shots
+  and 0.233 ± 0.060, on the prediction.
+
+## What lives here
+
+| Path | Job |
+| --- | --- |
+| `Cargo.toml` | The crate: `quantum-sim` and `quantum-gpu` by path, nothing else. The binary is `qsim`. |
+| [`src/`](src/README.md) | Reading the command line, running, printing. |
+| [`tst/`](tst/README.md) | The tests, mirroring `src/`. |
+| `devices/` | Example device files (data, no code): `three_qubit_chip.qdev`, a typical transmon chip in a line. The format is described in `../src/lang/device_file.rs`. |
+
+## Rules
+
+- **Everything but the files and the terminal is in the library** (`src/lib.rs`), so the tests
+  run it on texts, without files.
+- **No argument library:** the command line is a list of words, read in one pass
+  (`src/options.rs`). Dependencies stay those of section 1 of
+  [`../CONTRIBUTING.md`](../CONTRIBUTING.md).
+- **Every run is reproducible:** the seed has a default, and is printed with the results.
