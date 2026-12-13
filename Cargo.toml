@@ -34,10 +34,11 @@ proptest = "1"
 [profile.dev.package."*"]
 opt-level = 3
 
-# The workspace: this library; `lab/`, the desktop app that edits, draws and runs programs; and
-# `gpu/`, the trajectory engine on the GPU. All are default members, so `cargo test`,
-# `cargo clippy` and `cargo doc` in this directory cover the three. The library's dependencies
+# The workspace: this library; `lab/`, the desktop app that edits, draws and runs programs;
+# `gpu/`, the trajectory engine on the GPU; and `cli/`, `qsim`, which runs a program file on a
+# device file. All are default members, so `cargo test`,
+# `cargo clippy` and `cargo doc` in this directory cover the four. The library's dependencies
 # stay the general tools above; only the app adds a window, and only `gpu/` talks to a GPU.
 [workspace]
-members = ["lab", "gpu"]
-default-members = [".", "lab", "gpu"]
+members = ["lab", "gpu", "cli"]
+default-members = [".", "lab", "gpu", "cli"]

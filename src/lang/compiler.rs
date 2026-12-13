@@ -125,7 +125,7 @@ use crate::lang::parser::{
 /// fraction such as `1e-9`, because `1e9` is exact in floating point and `1e-9` is not:
 /// `200 / 1e9` rounds once, to the double nearest `2e-7`. Both spellings of micro are accepted,
 /// the micro sign `µ` (U+00B5) and the Greek letter `μ` (U+03BC), since keyboards produce either.
-const TIME_UNITS: [(&str, f64); 6] = [
+pub(crate) const TIME_UNITS: [(&str, f64); 6] = [
     // ALGORITHM CONSTANT: SI prefixes
     ("s", 1.0),
     ("ms", 1e3),

@@ -2732,6 +2732,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "quantum-run"
+version = "0.1.0"
+dependencies = [
+ "quantum-gpu",
+ "quantum-sim",
+]
+
+[[package]]
 name = "quantum-sim"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,28 @@
+[package]
+name = "quantum-run"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.87"
+description = "Run a quantum-sim program file on a device file, from the command line."
+license = "MIT"
+publish = false
+
+# Unit tests live in `tst/`, pulled into their modules by `#[path]` stubs, as in the library. See
+# `tst/README.md`.
+autotests = false
+
+[lib]
+name = "quantum_run"
+path = "src/lib.rs"
+
+# The command: `qsim program.qsim --device chip.qdev`.
+[[bin]]
+name = "qsim"
+path = "src/main.rs"
+
+[dependencies]
+# The simulator: the language, device files, the noise model and the CPU engines.
+quantum-sim = { path = ".." }
+# The GPU engine, offered as `--engine gpu`. Opening a GPU happens only when that engine is asked
+# for, so the runner works on a machine without one.
+quantum-gpu = { path = "../gpu" }

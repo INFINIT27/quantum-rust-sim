@@ -4,6 +4,46 @@ Day-by-day record of changes to `quantum-sim`, newest first. One `##` heading pe
 (`YYYY-MM-DD`), grouped under `Added` / `Changed` / `Removed` / `Fixed` / `Docs`. Each entry says
 what changed and why.
 
+## 2026-12-12
+
+### Added
+
+- **Device files** (`src/lang/device_file.rs`, `lang::read_device`), so a run picks its hardware
+  without recompiling. The format, chosen by the owner, is blocks like programs (`.qdev`):
+  `qubit 0..3 { t1 100us; t2 80us; readout 2%, 4% }`, `gate cnot { time 300ns; error 1% published }`,
+  `link 0, 1 { zz 50kHz }`. It is read by the program lexer and the program arithmetic, with
+  every error at its line and column. A qubit may state a temperature and frequency instead of a
+  population, and a link an exchange coupling instead of `zz`, so a frequency plan works out what
+  `Device::from_physics` does. A published gate error is converted so relaxation is not counted
+  twice. Quantities carry their dimension as powers of the second and the kelvin, so frequencies
+  and temperatures join the times of programs: multiplying adds the powers, adding needs them
+  equal (`1/10kHz` is a time, `1us + 5GHz` an error). Every frequency is in hertz and turned into
+  radians per second once, where the model needs it. A setting left out is the ideal value.
+- **`qsim`, the command-line runner** (`cli/`, a new crate in the workspace, package
+  `quantum-run`): `qsim program.qsim --device chip.qdev --engine exact|trajectories|gpu --shots N
+  --seed S --expect "Z(a)*Z(b)"`. It prints the outcomes, likeliest first, with each bit under its
+  declared name, and the expectations, each with its standard error when sampled (`√(p̂(1 − p̂)/N)`
+  for a probability, derived in `run.rs`). A crate of its own because it offers the GPU engine.
+  The command line is read by hand, with no new dependency. An example device file,
+  `cli/devices/three_qubit_chip.qdev`, comes with it.
+- **An experiment that takes every engine to its limits** (`qsim experiment ghz`,
+  `cli/src/experiment.rs`): a GHZ state of `n` qubits left to dephase, from 2 qubits to the
+  largest each engine holds, against the prediction `⟨X⊗…⊗X⟩ = e^(−n·t/T2)`, derived: a GHZ
+  state's coherence is one corner of its density matrix, and every qubit's dephasing multiplies
+  it. Also derived and tested: a GHZ state is blind to `ZZ` coupling, which a product state on the
+  same device feels. Each size's program and device are written as text and read by the language
+  and the device-file reader, so the whole path runs at every size. Each engine is timed per
+  trajectory, and each estimate is printed with its distance from the prediction in standard
+  errors. Measured on this machine: see `cli/README.md`, How far it goes.
+
+### Changed
+
+- The parser shares its arithmetic rule (`sum`) with device files, and the compiler its table of
+  time units. `lang` now also uses `noise` and `physics`, both below it, for the devices it
+  builds (`CONTRIBUTING.md`, Layers).
+- `CONTRIBUTING.md`: the checks and the layers name the runner; tests needing a GPU are in
+  `quantum-gpu` and `quantum-run`.
+
 ## 2026-12-11
 
 ### Added

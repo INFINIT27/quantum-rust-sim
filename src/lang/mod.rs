@@ -107,6 +107,13 @@
 //! A chain needs at least one call or a measurement, and a statement ends at a line end, a `;`, a
 //! `}` or the end of the text.
 //!
+//! # Device files
+//!
+//! The hardware a program runs on is text too: a device file (`.qdev`) states each qubit's
+//! `T1`, `T2` and readout errors, each gate's time and error, and the links between qubits, with
+//! the same numbers, units and arithmetic as programs. [`read_device`] reads one into a
+//! [`Device`](crate::noise::Device); the format is described in `device_file.rs`.
+//!
 //! # From text to circuit, in three steps
 //!
 //! 1. **Lexer** (`lexer.rs`): characters to tokens (names, numbers with units, symbols), each
@@ -133,11 +140,13 @@
 
 pub mod compiler;
 pub mod constants;
+pub mod device_file;
 pub mod lexer;
 pub mod library;
 pub mod parser;
 
 pub use compiler::{compile_program, Compiled, GateCall};
+pub use device_file::read_device;
 pub use lexer::{tokenize, Span, Token, TokenKind};
 pub use parser::{parse, Program as Syntax};
 

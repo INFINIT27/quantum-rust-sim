@@ -232,6 +232,16 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Error> {
     Ok(Program { statements })
 }
 
+/// Parse one arithmetic expression (the rule `sum`) starting at token `*at`, and move `*at` past
+/// it. Device files (`device_file.rs`) write their values with the program's arithmetic, so they
+/// share this rule rather than repeat it.
+pub(crate) fn expression(tokens: &[Token], at: &mut usize) -> Result<Expr, Error> {
+    let mut parser = Parser { tokens, at: *at };
+    let expr = parser.sum()?;
+    *at = parser.at;
+    Ok(expr)
+}
+
 struct Parser<'t> {
     tokens: &'t [Token],
     at: usize,
