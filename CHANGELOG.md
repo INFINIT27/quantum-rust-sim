@@ -4,6 +4,67 @@ Day-by-day record of changes to `quantum-sim`, newest first. One `##` heading pe
 (`YYYY-MM-DD`), grouped under `Added` / `Changed` / `Removed` / `Fixed` / `Docs`. Each entry says
 what changed and why.
 
+## 2026-12-13
+
+### Added
+
+- **Adding and subtracting one register to another**, in the `arithmetic` module. Before, only a
+  constant could be added to a register; now both numbers can be in qubits, and in superposition.
+  There are two ways, each derived in its comments:
+  - `add(a[], b[])` and `sub(a[], b[])` work in phases. `a = Σ a_k·2^k`, so adding it to `b`,
+    held in its Fourier form, is one controlled turn of `π/2^(j−k)` from each bit `k` of `a` onto
+    each qubit `j ≥ k` of `b`; the remaining turns are whole turns, which do nothing. No helper
+    qubit; `(3n² − n)/2` two-qubit gates.
+  - `ripple_add(a[], b[], c)` and `ripple_sub` are the school method with carries, made
+    reversible. On the way up, `maj` keeps each column's carry in `a`'s own qubit. On the way
+    down, `uma` writes the sum bit and puts `a` back, so every carry is unmade and only one helper
+    is needed. Subtraction goes through the complement: flip `b`, add, flip again. `14n`
+    two-qubit gates, every one a whole flip.
+  - The Fourier adder is the smaller of the two up to 9 bits. On a noisy chip with every pair of
+    qubits linked, it also read the right sum more often, from 3 to 6 bits
+    (`src/lang/library/README.md`).
+- **Two adder examples in the lab**, which draw the two adders:
+  - **"Adding with carries"** (`adder_carries.qsim`) declares its qubits column by column and
+    calls `maj` and `uma` one column at a time. The diagram therefore shows the carry stepping
+    up the columns and back down.
+  - **"Adding in phases"** (`adder_phases.qsim`) shows `qft`, the six controlled turns, and
+    `iqft`.
+
+  Both add 3 to a superposition of 4 and 5, giving 7 or 0. On the lab's chip, the right pair
+  reads 0.35 with carries (42 two-qubit gates) and 0.68 in phases (12).
+- **The lab's Experiment panel**, above the outcomes, chosen by the owner. It shows two things:
+  - **The program's opening comment**, which says what the program does, its inputs and what to
+    expect.
+  - **After a run, each outcome read as one whole number per bit register**, beside its
+    probability: `sum = 7, seen = 4` instead of `111001`. Bit `[k]` of a register is worth `2^k`,
+    while the raw bits print lowest first, the reverse of how binary is usually written, so they
+    were easy to misread.
+
+  Each outcome row carries this reading (`numbers`, from `registers` in `lab.rs`).
+- **`set(q[], n)`, writing a number into a register** (`arithmetic`), asked for by the owner, so
+  a program writes `b.set(3)` instead of flipping each qubit by hand.
+  - Bit `k` of `n` is `(n % 2^(k+1) − n % 2^k)/2^k`.
+  - The language has no `if`, so a loop from 0 up to that bit flips the qubit once or not at all.
+    Only the X gates `n` needs are written, so a qubit that stays at 0 costs nothing on a device.
+  - A negative `n` is written as its two's complement, because `%` is never negative.
+  - "Adding in phases" now writes its inputs with it.
+- **Each bit register in a colour of its own in the lab**, asked for by the owner, so the bits of
+  `sum` can be told from those of `seen` in a row such as `1110010`. The colours appear in four
+  places:
+  - the diagram's bit wires;
+  - the list of bit names;
+  - every outcome's bits;
+  - the outcomes read as numbers.
+
+  `REGISTER_COLORS_RGB` holds six hues; `register_of_each_bit` assigns them.
+- **A subtraction example in the lab, "Subtracting"** (`subtract.qsim`). It computes `3 − 4` and
+  `3 − 5` in one run, giving 7 and 6, which are −1 and −2 in 3-bit arithmetic. It is drawn as the
+  complement trick: X on `b`, the adder, then X again. The library already had `sub` and
+  `ripple_sub`; this shows how they work.
+  - On the chip it reads 0.41, against the carry adder's 0.35 with the same 42 two-qubit gates.
+    With T1 made very long, both are near 0.5, so the gap comes from energy decay: different
+    qubits sit at 1 in the two runs.
+
 ## 2026-12-12
 
 ### Added

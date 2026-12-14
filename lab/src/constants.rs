@@ -320,6 +320,37 @@ pub const BOX_HEIGHT_PX: f32 = 26.0;
 /// **If you change it.** Only the boxes' width changes.
 pub const BOX_PADDING_PX: f32 = 8.0;
 
+/// The space between the experiment's description and its outcomes read as numbers.
+///
+/// **Why this value.** About half a line of [`FONT_PX`] text: enough to set the table apart from
+/// the description above it without a separator line, which would split one panel into two.
+///
+/// **Used by.** [`crate::app`] (the Experiment panel).
+///
+/// **If you change it.** Only that gap changes.
+pub const SECTION_GAP_PX: f32 = 8.0;
+
+/// The colours bit registers are painted in, as red, green and blue from 0 to 255: the first
+/// register declared takes the first, and so on, starting again after the last.
+///
+/// **Why these values.** Six hues far apart on the colour wheel (blue, amber, green, pink,
+/// violet, teal), each of middle lightness, so each reads on both the dark and the light theme
+/// and no two are confused. Six registers are more than a program usually measures.
+///
+/// **Used by.** [`crate::app`]: the bit wires' labels in the diagram, the bits of each outcome,
+/// the list of bit names above them, and the outcomes read as numbers.
+///
+/// **If you change it.** Keep every colour readable on both themes and the hues apart; a seventh
+/// register shares the first one's colour.
+pub const REGISTER_COLORS_RGB: [[u8; 3]; 6] = [
+    [59, 130, 246],
+    [217, 140, 20],
+    [22, 163, 74],
+    [219, 39, 119],
+    [139, 92, 246],
+    [13, 148, 136],
+];
+
 /// The size of the diagram's text.
 ///
 /// **Why this value.** egui's usual body size, so the diagram reads like the rest of the window.

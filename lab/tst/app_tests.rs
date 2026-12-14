@@ -18,6 +18,7 @@ fn each_column_is_as_wide_as_its_widest_glyph_but_never_narrower_than_the_minimu
 fn a_probability_shows_its_standard_error_only_when_it_has_one() {
     let exact = OutcomeRow {
         bits: "01".to_string(),
+        numbers: String::new(),
         probability: 0.47830,
         standard_error: 0.0,
     };
@@ -87,4 +88,25 @@ fn hiding_comments_leaves_the_code_and_its_paragraphs() {
         quantum_sim::lang::compile(&stripped).unwrap().circuit,
         quantum_sim::lang::compile(shor).unwrap().circuit
     );
+}
+
+#[test]
+fn the_experiment_is_the_program_s_opening_comment() {
+    // The run of `#` lines at the top, without the `#` and one space, keeping an indented line's
+    // indent; blank lines before it skipped; the code and later comments left out.
+    let source = "\n# Adding: b <- a + b.\n#\n#     4 + 3 = 7\nqubit a\n# later\na.h";
+    assert_eq!(
+        opening_comment(source).as_deref(),
+        Some("Adding: b <- a + b.\n\n    4 + 3 = 7")
+    );
+    assert_eq!(opening_comment("qubit a\n# not at the top"), None);
+    assert_eq!(opening_comment("#\n#\nqubit a"), None);
+    // Every example opens with one.
+    for example in Example::ALL {
+        assert!(
+            opening_comment(example.source()).is_some(),
+            "{}",
+            example.name()
+        );
+    }
 }

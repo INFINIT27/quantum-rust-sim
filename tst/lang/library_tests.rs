@@ -91,7 +91,13 @@ fn use_takes_only_the_gates_it_names() {
     // A module exports its own gates, not the ones it imports.
     let (_, _, message) = error("use arithmetic.qft");
     assert!(message.contains("`arithmetic` has no gate `qft`"));
-    assert!(message.contains("c_mult_mod, c_phi_add, cc_add_mod, cc_phi_add, phi_add"));
+    assert!(
+        message.contains(
+            "add, c_mult_mod, c_phi_add, cc_add_mod, cc_phi_add, maj, phi_add, ripple_add, \
+             ripple_sub, set, sub, uma"
+        ),
+        "{message}"
+    );
 }
 
 #[test]
@@ -291,4 +297,204 @@ fn the_modular_multiplier_maps_y_to_a_y_mod_n_and_leaves_its_helpers_at_zero() {
             }
         }
     }
+}
+
+/// The names `b[0]`, … of a register `b` of `size` qubits.
+fn register(name: &str, size: usize) -> Vec<String> {
+    (0..size).map(|k| format!("{name}[{k}]")).collect()
+}
+
+#[test]
+fn maj_leaves_the_majority_in_a_and_uma_writes_the_sum_bit() {
+    // One column of the school method, on every one of its eight inputs. maj takes c, b, a to
+    // c ⊕ a, b ⊕ a, majority(a, b, c); uma after it gives c, a ⊕ b ⊕ c, a.
+    let names = ["c", "b", "a"];
+    let uses = "use arithmetic.maj, arithmetic.uma";
+    for input in 0..8u64 {
+        let (c, b, a) = (input & 1, (input >> 1) & 1, (input >> 2) & 1);
+        let majority = u64::from(a + b + c >= 2);
+        let after_maj = (c ^ a) | ((b ^ a) << 1) | (majority << 2);
+        let out = maps(&Exact, uses, "qubit c, b, a", &names, input, "c.maj(b, a)");
+        assert_eq!(out, after_maj, "maj on c = {c}, b = {b}, a = {a}");
+        let body = "c.maj(b, a)\nc.uma(b, a)";
+        let after_uma = c | ((a ^ b ^ c) << 1) | (a << 2);
+        let out = maps(&Exact, uses, "qubit c, b, a", &names, input, body);
+        assert_eq!(out, after_uma, "uma after maj on c = {c}, b = {b}, a = {a}");
+    }
+}
+
+#[test]
+fn both_adders_add_and_subtract_every_pair_of_three_bit_numbers_and_leave_a_as_it_was() {
+    // Qubits a[0..3], b[0..3] and, for the ripple adder, the helper c last. For every a and b:
+    // b becomes a + b (or b − a) mod 8, a stays, and c is 0 again.
+    let a_names = register("a", 3);
+    let b_names = register("b", 3);
+    let mut names: Vec<&str> = a_names.iter().chain(&b_names).map(String::as_str).collect();
+    names.push("c");
+    let uses = "use arithmetic.add, arithmetic.sub, arithmetic.ripple_add, arithmetic.ripple_sub";
+    let declare = "qubit a[3], b[3], c";
+    for a in 0..8u64 {
+        for b in 0..8u64 {
+            let input = a | (b << 3);
+            for (body, result) in [
+                ("a.add(b)", (b + a) % 8),
+                ("a.sub(b)", (b + 8 - a) % 8),
+                ("a.ripple_add(b, c)", (b + a) % 8),
+                ("a.ripple_sub(b, c)", (b + 8 - a) % 8),
+            ] {
+                let out = maps(&Exact, uses, declare, &names, input, body);
+                assert_eq!(out, a | (result << 3), "{body} with a = {a}, b = {b}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_fourier_adder_takes_a_shorter_number_and_keeps_the_carry_in_a_longer_register() {
+    // a of 2 qubits into b of 3: b + a mod 8. With b's top qubit at 0, nothing wraps, so b holds
+    // the whole sum, carry included: 3 + 3 = 6.
+    let a_names = register("a", 2);
+    let b_names = register("b", 3);
+    let names: Vec<&str> = a_names.iter().chain(&b_names).map(String::as_str).collect();
+    let uses = "use arithmetic.add";
+    for a in 0..4u64 {
+        for b in 0..8u64 {
+            let out = maps(
+                &Exact,
+                uses,
+                "qubit a[2], b[3]",
+                &names,
+                a | (b << 2),
+                "a.add(b)",
+            );
+            assert_eq!(out, a | (((a + b) % 8) << 2), "{a} + {b}");
+        }
+    }
+}
+
+#[test]
+fn an_adder_adds_every_number_of_a_superposition_at_once_and_leaves_no_trace() {
+    // a in the even superposition of 0..8 (H on each qubit), b = 5. One run of the adder must
+    // give each pair (a, a + 5 mod 8) with probability 1/8, and nothing else: the helper at 0.
+    //
+    // That alone would also hold if the adder left a record of a somewhere, which would turn the
+    // superposition into a mixture. So a second run subtracts again and applies H to a: H on
+    // each qubit takes the even superposition, and only it, back to |000⟩. That a reads 0 for
+    // certain shows the superposition came through whole.
+    let a_names = register("a", 3);
+    let b_names = register("b", 3);
+    for (adder, undo) in [
+        ("a.add(b)", "a.sub(b)"),
+        ("a.ripple_add(b, c)", "a.ripple_sub(b, c)"),
+    ] {
+        let start = "a[0].h\na[1].h\na[2].h\nb[0].x\nb[2].x\n";
+        let measure: String = a_names
+            .iter()
+            .chain(&b_names)
+            .chain(std::iter::once(&"c".to_string()))
+            .enumerate()
+            .map(|(k, name)| format!("{name} => out[{k}]\n"))
+            .collect();
+        let uses =
+            "use arithmetic.add, arithmetic.sub, arithmetic.ripple_add, arithmetic.ripple_sub";
+        let program = format!("{uses}\nqubit a[3], b[3], c\nbit out[7]\n{start}{adder}\n{measure}");
+        let o = Exact
+            .outcomes(&Ops::ideal(&compile(&program).unwrap().circuit))
+            .unwrap();
+        for a in 0..8u64 {
+            let p = o.probabilities.get(&(a | (((a + 5) % 8) << 3))).copied();
+            assert!((p.unwrap_or(0.0) - 0.125).abs() < 1e-12, "{adder}: a = {a}");
+        }
+        assert_eq!(o.probabilities.values().filter(|&&p| p > 1e-12).count(), 8);
+
+        let back = "a[0].h\na[1].h\na[2].h\n";
+        let program = format!(
+            "{uses}\nqubit a[3], b[3], c\nbit out[7]\n{start}{adder}\n{undo}\n{back}{measure}"
+        );
+        let o = Exact
+            .outcomes(&Ops::ideal(&compile(&program).unwrap().circuit))
+            .unwrap();
+        let p = o.probabilities.get(&(0b101 << 3)).copied().unwrap_or(0.0);
+        assert!(
+            (p - 1.0).abs() < 1e-12,
+            "{adder}, {undo}, H: a = 0 with p = {p}"
+        );
+    }
+}
+
+#[test]
+fn the_fourier_adder_is_the_smaller_up_to_nine_bits_and_the_ripple_adder_beyond() {
+    // Two-qubit gates, counted in the compiled circuits for n-bit numbers, against the counts the
+    // derivations give: n(n − 1) for the two transforms and n(n + 1)/2 for the turns, so
+    // (3n² − n)/2; and 14 for each column (maj and uma, each 2 CNOTs and a Toffoli of 5).
+    let two_qubit = |program: &str| {
+        let compiled = compile(program).unwrap();
+        compiled
+            .circuit
+            .instructions()
+            .iter()
+            .filter(|i| matches!(i, crate::circuit::Instruction::Gate { qubits, .. } if qubits.len() == 2))
+            .count()
+    };
+    for n in 1..=12usize {
+        let fourier = two_qubit(&format!(
+            "use arithmetic.add\nqubit a[{n}], b[{n}]\na.add(b)"
+        ));
+        let ripple = two_qubit(&format!(
+            "use arithmetic.ripple_add\nqubit a[{n}], b[{n}], c\na.ripple_add(b, c)"
+        ));
+        assert_eq!(fourier, (3 * n * n - n) / 2, "Fourier adder, n = {n}");
+        assert_eq!(ripple, 14 * n, "ripple adder, n = {n}");
+        assert_eq!(
+            fourier < ripple,
+            n <= 9,
+            "n = {n}: {fourier} against {ripple}"
+        );
+    }
+}
+
+#[test]
+fn set_writes_a_number_mod_2_to_the_m_with_one_x_per_bit_that_is_one() {
+    // Every n from −20 to 40 into 4 qubits at 0: the register must read n mod 16 (a negative n as
+    // its two's complement, 16 + n), and the circuit must hold exactly one X per 1 in that
+    // number and no other gate, so a qubit that stays at 0 costs nothing on a device.
+    let names = register("q", 4);
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    for n in -20i64..=40 {
+        let expected = n.rem_euclid(16) as u64;
+        let body = format!("q.set({n})");
+        let out = maps(&Exact, "use arithmetic.set", "qubit q[4]", &names, 0, &body);
+        assert_eq!(out, expected, "set({n})");
+        let compiled = compile(&format!("use arithmetic.set\nqubit q[4]\nq.set({n})")).unwrap();
+        assert_eq!(
+            compiled.circuit.instructions().len(),
+            expected.count_ones() as usize,
+            "set({n}): one X per bit that is 1"
+        );
+    }
+    // On a register holding a number, it XORs n in, so twice undoes it.
+    let body = "q.set(6)\nq.set(6)";
+    assert_eq!(
+        maps(
+            &Exact,
+            "use arithmetic.set",
+            "qubit q[4]",
+            &names,
+            0b1010,
+            body
+        ),
+        0b1010
+    );
+    let body = "q.set(6)";
+    assert_eq!(
+        maps(
+            &Exact,
+            "use arithmetic.set",
+            "qubit q[4]",
+            &names,
+            0b1010,
+            body
+        ),
+        0b1100
+    );
 }

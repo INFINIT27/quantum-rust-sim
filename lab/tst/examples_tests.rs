@@ -267,3 +267,110 @@ fn the_examples_inverse_fourier_transform_decodes_every_phase_ramp_of_every_size
         }
     }
 }
+
+/// The ideal outcomes of both adder examples: `sum` in bits 0–2, `a` in bits 3–5 (and the
+/// carry adder's helper in bit 6, which must read 0).
+const ADDER_OUTCOMES: [u64; 2] = [7 | (4 << 3), 5 << 3];
+
+#[test]
+fn both_adders_add_3_to_a_superposition_of_4_and_5_giving_7_or_0() {
+    // 4 + 3 = 7 with a = 4; 5 + 3 = 8, which wraps to 0, with a = 5. Each half the time, and no
+    // other outcome: the sum always goes with its own a.
+    for example in [Example::AdderCarries, Example::AdderPhases] {
+        let o = ideal(example);
+        for outcome in ADDER_OUTCOMES {
+            assert!(
+                close(o.probability(outcome), 0.5),
+                "{}: {outcome:07b}",
+                example.name()
+            );
+        }
+    }
+}
+
+#[test]
+fn the_carry_adder_is_drawn_as_three_steps_up_and_three_down() {
+    // Each step is one box on three neighbouring wires (the qubits are declared column by
+    // column), stepping up the columns with maj and back down with uma.
+    let compiled = compile(Example::AdderCarries.source()).unwrap();
+    let steps: Vec<(&str, Vec<usize>)> = compiled
+        .gate_calls
+        .iter()
+        .map(|call| {
+            let wires = call.qubits.iter().map(|(q, _)| *q).collect();
+            (call.name.as_str(), wires)
+        })
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            ("maj", vec![0, 1, 2]),
+            ("maj", vec![2, 3, 4]),
+            ("maj", vec![4, 5, 6]),
+            ("uma", vec![4, 5, 6]),
+            ("uma", vec![2, 3, 4]),
+            ("uma", vec![0, 1, 2]),
+        ]
+    );
+    // The phase adder: its inputs written by two set boxes, then a qft box, six controlled
+    // phases (drawn one by one), an iqft box.
+    let compiled = compile(Example::AdderPhases.source()).unwrap();
+    let names: Vec<&str> = compiled
+        .gate_calls
+        .iter()
+        .map(|call| call.name.as_str())
+        .collect();
+    assert_eq!(names, ["set", "set", "qft", "iqft"]);
+}
+
+#[test]
+fn on_the_chip_the_phase_adder_finds_the_sum_more_often_than_the_carry_adder() {
+    // Gate errors alone let the right pair through with at most 0.99 per two-qubit gate: 42
+    // gates for the carry adder (0.99⁴² = 0.66), 12 for the phase adder (0.99¹² = 0.89).
+    // Relaxation, crosstalk and readout take more (0.35 and 0.68 measured on 2026-12-13). Every
+    // pair is linked on this chip, so the phase adder's long turns need no swaps, and fewer
+    // gates win.
+    let right = |example: Example| {
+        let compiled = compile(example.source()).unwrap();
+        let model = crate::device::DevicePreset::Superconducting
+            .noise_model(compiled.circuit.num_qubits())
+            .unwrap();
+        let o = Exact
+            .outcomes(&model.compile(&compiled.circuit).unwrap())
+            .unwrap();
+        ADDER_OUTCOMES
+            .iter()
+            .map(|&x| o.probability(x))
+            .sum::<f64>()
+    };
+    let carries = right(Example::AdderCarries);
+    let phases = right(Example::AdderPhases);
+    assert!(carries < 0.99f64.powi(42), "carries: {carries}");
+    assert!(phases < 0.99f64.powi(12), "phases: {phases}");
+    assert!(
+        phases > carries,
+        "phases {phases} against carries {carries}"
+    );
+}
+
+#[test]
+fn subtracting_3_minus_4_or_5_gives_7_or_6_which_are_minus_1_and_minus_2_mod_8() {
+    // diff in bits 0–2, a in bits 3–5, the helper in bit 6. 3 − 4 = −1 is held as 7, and
+    // 3 − 5 = −2 as 6: each half the time, each with its own a, and the helper back at 0.
+    let o = ideal(Example::Subtract);
+    for (diff, a) in [(7u64, 4u64), (6, 5)] {
+        assert!(
+            close(o.probability(diff | (a << 3)), 0.5),
+            "{diff} with a = {a}"
+        );
+        assert_eq!((diff + a) % 8, 3, "{diff} + {a} gives b = 3 back, mod 8");
+    }
+    // Drawn as its inputs, the flips of b, one adder box and the flips again.
+    let compiled = compile(Example::Subtract.source()).unwrap();
+    let names: Vec<&str> = compiled
+        .gate_calls
+        .iter()
+        .map(|call| call.name.as_str())
+        .collect();
+    assert_eq!(names, ["set", "set", "ripple_add"]);
+}

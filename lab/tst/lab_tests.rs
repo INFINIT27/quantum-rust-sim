@@ -161,3 +161,80 @@ fn the_step_view_says_when_a_program_is_too_large_to_follow() {
     assert!(message.contains("qubits"), "{message}");
     assert!(!lab.working_out_steps());
 }
+
+#[test]
+fn each_register_is_read_as_a_whole_number_with_bit_k_worth_2_to_the_k() {
+    // Bits declared as `bit sum[3], seen[3], helper`: the record's first three bits are sum[0],
+    // sum[1], sum[2] (worth 1, 2, 4), the next three seen's, and helper on its own.
+    let bit_names: Vec<String> = [
+        "sum[0]", "sum[1]", "sum[2]", "seen[0]", "seen[1]", "seen[2]",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .chain(std::iter::once("helper".to_string()))
+    .collect();
+    let groups = registers(&bit_names);
+    assert_eq!(
+        groups,
+        [
+            ("sum".to_string(), vec![(0, 0), (1, 1), (2, 2)]),
+            ("seen".to_string(), vec![(3, 0), (4, 1), (5, 2)]),
+            ("helper".to_string(), vec![(6, 0)]),
+        ]
+    );
+    // The two outcomes of the adder examples, printed "1110010" and "0001010": 7 with 4, 0 with 5.
+    assert_eq!(
+        numbers(0b0_100_111, &groups),
+        "sum = 7, seen = 4, helper = 0"
+    );
+    assert_eq!(
+        numbers(0b0_101_000, &groups),
+        "sum = 0, seen = 5, helper = 0"
+    );
+    // Every value of a 3-bit register, and the helper alone.
+    for value in 0..8u64 {
+        let text = numbers(value << 3 | 1 << 6, &groups);
+        assert_eq!(text, format!("sum = 0, seen = {value}, helper = 1"));
+    }
+}
+
+#[test]
+fn a_register_s_bits_count_by_their_index_wherever_they_sit_in_the_record() {
+    // Registers declared apart (`bit a[2], b, a2[2]`) keep their own names, and the weight comes
+    // from the index in the name, not from the place in the record.
+    let bit_names: Vec<String> = ["a[0]", "a[1]", "b", "a2[0]", "a2[1]"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let groups = registers(&bit_names);
+    assert_eq!(
+        numbers(0b10 << 3 | 1 << 2 | 0b10, &groups),
+        "a = 2, b = 1, a2 = 2"
+    );
+    // A report's rows carry the same text.
+    let outcomes = Outcomes {
+        num_bits: 5,
+        probabilities: BTreeMap::from([(0b10 << 3 | 1 << 2 | 0b10, 1.0)]),
+        shots: None,
+    };
+    let (rows, _) = report(&outcomes, &bit_names, 16);
+    assert_eq!(rows[0].bits, "01101");
+    assert_eq!(rows[0].numbers, "a = 2, b = 1, a2 = 2");
+}
+
+#[test]
+fn every_bit_of_a_register_shares_its_colour_and_registers_take_them_in_declared_order() {
+    // `bit diff[3], seen[3], helper` gives 0, 0, 0, 1, 1, 1, 2: the index of each bit's register,
+    // which picks its colour. A register declared in pieces still has one index.
+    let names = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let subtract = names(&[
+        "diff[0]", "diff[1]", "diff[2]", "seen[0]", "seen[1]", "seen[2]", "helper",
+    ]);
+    assert_eq!(register_of_each_bit(&subtract), [0, 0, 0, 1, 1, 1, 2]);
+    assert_eq!(register_of_each_bit(&names(&["m0", "m1"])), [0, 1]);
+    assert_eq!(
+        register_of_each_bit(&names(&["a[0]", "b", "a[1]"])),
+        [0, 1, 0]
+    );
+    assert!(register_of_each_bit(&[]).is_empty());
+}

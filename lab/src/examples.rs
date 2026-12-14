@@ -19,6 +19,12 @@ pub enum Example {
     Ramsey,
     /// A hidden string found in one query.
     BernsteinVazirani,
+    /// Adding two numbers, one in superposition, column by column with carries.
+    AdderCarries,
+    /// Adding two numbers, one in superposition, as turns of phase, with no carries.
+    AdderPhases,
+    /// Subtracting through the complement: flip, add, flip back.
+    Subtract,
     /// Grover's search: one marked item among 16, found in three queries.
     Grover,
     /// Shor's algorithm: 15 factored, by finding the period of 7^x mod 15.
@@ -27,13 +33,16 @@ pub enum Example {
 
 impl Example {
     /// Every example, in the order the lab lists them.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 11] = [
         Self::Bell,
         Self::Teleport,
         Self::ActiveReset,
         Self::Ghz,
         Self::Ramsey,
         Self::BernsteinVazirani,
+        Self::AdderCarries,
+        Self::AdderPhases,
+        Self::Subtract,
         Self::Grover,
         Self::Shor15,
     ];
@@ -47,6 +56,9 @@ impl Example {
             Self::Ghz => "GHZ state (5 qubits)",
             Self::Ramsey => "Ramsey (dephasing)",
             Self::BernsteinVazirani => "Bernstein–Vazirani",
+            Self::AdderCarries => "Adding with carries",
+            Self::AdderPhases => "Adding in phases",
+            Self::Subtract => "Subtracting",
             Self::Grover => "Grover: search among 16",
             Self::Shor15 => "Shor: factoring 15",
         }
@@ -61,6 +73,9 @@ impl Example {
             Self::Ghz => include_str!("examples/ghz.qsim"),
             Self::Ramsey => include_str!("examples/ramsey.qsim"),
             Self::BernsteinVazirani => include_str!("examples/bernstein_vazirani.qsim"),
+            Self::AdderCarries => include_str!("examples/adder_carries.qsim"),
+            Self::AdderPhases => include_str!("examples/adder_phases.qsim"),
+            Self::Subtract => include_str!("examples/subtract.qsim"),
             Self::Grover => include_str!("examples/grover.qsim"),
             Self::Shor15 => include_str!("examples/shor15.qsim"),
         }
