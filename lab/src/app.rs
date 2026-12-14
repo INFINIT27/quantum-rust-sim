@@ -31,14 +31,15 @@ use crate::constants::{
     BARRIER_DASH_PX, BARRIER_GAP_PX, BAR_WIDTH_PX, BOX_HEIGHT_PX, BOX_PADDING_PX, BOX_ROUNDING_PX,
     CHANGE_TOLERANCE, CLASSICAL_HALF_GAP_PX, COLUMN_GAP_PX, COLUMN_MIN_PX, CROSS_HALF_PX,
     DIAGRAM_MAX_HEIGHT_PX, DOT_RADIUS_PX, EDITOR_ROWS, EDITOR_WIDTH_PX, FONT_PX, LABEL_WIDTH_PX,
-    LIBRARY_WINDOW_HEIGHT_PX, LINE_WIDTH_PX, MAX_SHOTS, RUN_POLL_INTERVAL_S, SELECTION_OPACITY,
-    STEP_BAR_WIDTH_PX, TARGET_RADIUS_PX, WIRE_NOTE_FONT_PX, WIRE_SPACING_PX,
+    LIBRARY_WINDOW_HEIGHT_PX, LINE_WIDTH_PX, MAX_SHOTS, REGISTER_COLORS_RGB, RUN_POLL_INTERVAL_S,
+    SECTION_GAP_PX, SELECTION_OPACITY, STEP_BAR_WIDTH_PX, TARGET_RADIUS_PX, WIRE_NOTE_FONT_PX,
+    WIRE_SPACING_PX,
 };
 use crate::constants::{SHOR_DEFAULT_A, SHOR_DEFAULT_N, SHOR_MAX_WORK_BITS, SHOR_RUN_SHOTS};
 use crate::device::DevicePreset;
 use crate::diagram::{angle_label, Diagram, Glyph, Item, Mark};
 use crate::examples::Example;
-use crate::lab::{EngineChoice, Lab, OutcomeRow, Report};
+use crate::lab::{register_of_each_bit, EngineChoice, Lab, OutcomeRow, Report};
 use crate::shor::{bits, check_inputs, factorisations, program, readings};
 use crate::steps::Snapshot;
 
@@ -137,6 +138,20 @@ pub fn step_description(diagram: &Diagram, column: usize) -> String {
         })
         .collect();
     parts.join(", ")
+}
+
+/// The program's opening comment, which says what it does: the run of `#` lines at its top
+/// (blank lines before it skipped), each without its `#` and the one space after it, so an
+/// indented formula keeps its indent. `None` when the program does not start with a comment.
+pub fn opening_comment(source: &str) -> Option<String> {
+    let lines: Vec<&str> = source
+        .lines()
+        .skip_while(|line| line.trim().is_empty())
+        .map_while(|line| line.trim_start().strip_prefix('#'))
+        .map(|text| text.strip_prefix(' ').unwrap_or(text).trim_end())
+        .collect();
+    let text = lines.join("\n").trim().to_string();
+    (!text.is_empty()).then_some(text)
 }
 
 /// The program without its comments, for reading the code alone.
@@ -262,6 +277,8 @@ impl eframe::App for LabApp {
                 if let Some(step) = lab.selected_step() {
                     step_panel(ui, lab, diagram, snapshots, step);
                 }
+                ui.separator();
+                experiment(ui, lab);
                 ui.separator();
                 results(ui, lab);
                 ui.separator();
@@ -766,6 +783,88 @@ fn shor_panel(
     write
 }
 
+/// The experiment the program runs: its opening comment (what it does, its inputs, what to
+/// expect), and, after a run, each outcome read as one whole number per bit register.
+fn experiment(ui: &mut egui::Ui, lab: &Lab) {
+    egui::CollapsingHeader::new(egui::RichText::new("Experiment").strong())
+        .default_open(true)
+        .show(ui, |ui| {
+            match opening_comment(lab.source()) {
+                Some(text) => {
+                    ui.label(text);
+                }
+                None => {
+                    ui.weak("A `#` comment at the top of the program describes it here.");
+                }
+            }
+            let Some(Ok(report)) = lab.result() else {
+                return;
+            };
+            if report.rows.is_empty() || report.bit_names.is_empty() {
+                return;
+            }
+            ui.add_space(SECTION_GAP_PX);
+            ui.label(egui::RichText::new("Outcomes as numbers").strong());
+            ui.weak("Each bit register read as a whole number: its bit [k] is worth 2^k.");
+            egui::Grid::new("numbers")
+                .num_columns(2)
+                .striped(true)
+                .show(ui, |ui| {
+                    for row in &report.rows {
+                        // One part per register, in the order declared, each in its colour.
+                        let mut job = egui::text::LayoutJob::default();
+                        let font = egui::TextStyle::Monospace.resolve(ui.style());
+                        for (index, part) in row.numbers.split(", ").enumerate() {
+                            if index > 0 {
+                                job.append(", ", 0.0, plain(ui, &font));
+                            }
+                            job.append(part, 0.0, coloured(&font, register_colour(index)));
+                        }
+                        ui.label(job);
+                        ui.label(probability_text(row));
+                        ui.end_row();
+                    }
+                });
+        });
+}
+
+/// The colour of the `index`-th bit register declared ([`REGISTER_COLORS_RGB`], round again
+/// after the last).
+fn register_colour(index: usize) -> egui::Color32 {
+    let [r, g, b] = REGISTER_COLORS_RGB[index % REGISTER_COLORS_RGB.len()];
+    egui::Color32::from_rgb(r, g, b)
+}
+
+/// Text in `font`, in `colour`.
+fn coloured(font: &egui::FontId, colour: egui::Color32) -> egui::TextFormat {
+    egui::TextFormat::simple(font.clone(), colour)
+}
+
+/// Text in `font`, in the theme's ordinary colour.
+fn plain(ui: &egui::Ui, font: &egui::FontId) -> egui::TextFormat {
+    coloured(font, ui.visuals().text_color())
+}
+
+/// `texts`, one per bit, each in its register's colour (`owners`, from `register_of_each_bit`),
+/// with `separator` between them.
+fn bits_job(
+    ui: &egui::Ui,
+    texts: &[&str],
+    owners: &[usize],
+    separator: &str,
+) -> egui::text::LayoutJob {
+    let font = egui::TextStyle::Monospace.resolve(ui.style());
+    let mut job = egui::text::LayoutJob::default();
+    for (place, text) in texts.iter().enumerate() {
+        if place > 0 {
+            job.append(separator, 0.0, plain(ui, &font));
+        }
+        let colour = register_colour(owners.get(place).copied().unwrap_or(0));
+        job.append(text, 0.0, coloured(&font, colour));
+    }
+    job
+}
+
 /// The last run's outcomes, as bars.
 fn results(ui: &mut egui::Ui, lab: &Lab) {
     ui.label(egui::RichText::new("Outcomes").strong());
@@ -790,16 +889,21 @@ fn report_rows(ui: &mut egui::Ui, report: &Report) {
         ui.weak("The program measures nothing.");
         return;
     }
-    ui.weak(format!(
-        "Bits, left to right: {}",
-        report.bit_names.join(" ")
-    ));
+    // Each register's bits in one colour, here, in every row, and on the diagram's bit wires.
+    let owners = register_of_each_bit(&report.bit_names);
+    ui.horizontal_wrapped(|ui| {
+        ui.weak("Bits, left to right:");
+        let names: Vec<&str> = report.bit_names.iter().map(String::as_str).collect();
+        ui.label(bits_job(ui, &names, &owners, " "));
+    });
     egui::Grid::new("outcomes")
         .num_columns(2)
         .striped(true)
         .show(ui, |ui| {
             for row in &report.rows {
-                ui.monospace(&row.bits);
+                let bits: Vec<String> = row.bits.chars().map(String::from).collect();
+                let bits: Vec<&str> = bits.iter().map(String::as_str).collect();
+                ui.label(bits_job(ui, &bits, &owners, ""));
                 ui.add(
                     egui::ProgressBar::new(row.probability as f32)
                         .desired_width(BAR_WIDTH_PX)
@@ -923,15 +1027,20 @@ fn paint_diagram(
         }
     };
 
-    // The wires and their labels.
+    // The wires and their labels; a bit's label in its register's colour, as in the outcomes.
+    let owners = register_of_each_bit(&diagram.wires[diagram.num_qubits..]);
     for (wire, name) in diagram.wires.iter().enumerate() {
         let (start, end) = (origin.x + LABEL_WIDTH_PX, origin.x + width);
+        let colour = match wire.checked_sub(diagram.num_qubits) {
+            Some(bit) => register_colour(owners[bit]),
+            None => ink,
+        };
         painter.text(
             egui::pos2(start - BOX_PADDING_PX, y(wire)),
             egui::Align2::RIGHT_CENTER,
             name,
             font.clone(),
-            if is_bit(wire) { faint } else { ink },
+            colour,
         );
         if is_bit(wire) {
             for dy in [-CLASSICAL_HALF_GAP_PX, CLASSICAL_HALF_GAP_PX] {

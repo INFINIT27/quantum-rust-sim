@@ -71,6 +71,9 @@ impl EngineChoice {
 pub struct OutcomeRow {
     /// The recorded bits, the first declared bit first: `"011"` for `m0 = 0, m1 = 1, out = 1`.
     pub bits: String,
+    /// The same bits read as whole numbers, one per register: `"sum = 7, seen = 4"`. See
+    /// [`numbers`].
+    pub numbers: String,
     /// Its probability.
     pub probability: f64,
     /// The probability's standard error: zero from the exact engine.
@@ -111,17 +114,75 @@ pub fn report(
     let hidden = by_likelihood.len().saturating_sub(max_rows);
     by_likelihood.truncate(max_rows);
     by_likelihood.sort_by_key(|&(k, _)| k);
+    let groups = registers(bit_names);
     let rows = by_likelihood
         .into_iter()
         .map(|(k, p)| OutcomeRow {
             bits: (0..bit_names.len())
                 .map(|b| if (k >> b) & 1 == 1 { '1' } else { '0' })
                 .collect(),
+            numbers: numbers(k, &groups),
             probability: p,
             standard_error: outcomes.standard_error(k),
         })
         .collect();
     (rows, hidden)
+}
+
+/// A program's bits gathered into registers, in the order declared: each register's name and,
+/// for each of its bits, the bit's place in the record and its weight's power of two.
+///
+/// A bit named `sum[k]` belongs to register `sum` and is worth `2^k`: the language's convention
+/// (bit 0 the lowest) that the library's arithmetic follows, so `sum[0] = sum[1] = sum[2] = 1`
+/// reads as `1 + 2 + 4 = 7`. A bit declared on its own (`helper`) is a register of one bit,
+/// worth 1.
+pub fn registers(bit_names: &[String]) -> Vec<(String, Vec<(usize, u32)>)> {
+    let mut groups: Vec<(String, Vec<(usize, u32)>)> = Vec::new();
+    for (place, name) in bit_names.iter().enumerate() {
+        let (register, power) = match name.split_once('[') {
+            Some((register, rest)) => (
+                register,
+                rest.trim_end_matches(']').parse::<u32>().unwrap_or(0),
+            ),
+            None => (name.as_str(), 0),
+        };
+        match groups.iter_mut().find(|(r, _)| r == register) {
+            Some((_, bits)) => bits.push((place, power)),
+            None => groups.push((register.to_string(), vec![(place, power)])),
+        }
+    }
+    groups
+}
+
+/// For each bit, in the order declared, the index of its register in [`registers`]: the lab
+/// paints every bit of one register in one colour, so `sum`'s bits can be told from `seen`'s in
+/// a row such as `1110010`.
+pub fn register_of_each_bit(bit_names: &[String]) -> Vec<usize> {
+    let mut owners = vec![0; bit_names.len()];
+    for (index, (_, bits)) in registers(bit_names).iter().enumerate() {
+        for &(place, _) in bits {
+            owners[place] = index;
+        }
+    }
+    owners
+}
+
+/// The outcome `key` (bit `b` of the record in bit `b` of the key) read as one whole number per
+/// register: `"sum = 7, seen = 4"`. Each register's value is the sum of `2^k` over its bits `[k]`
+/// that read 1.
+pub fn numbers(key: u64, registers: &[(String, Vec<(usize, u32)>)]) -> String {
+    registers
+        .iter()
+        .map(|(name, bits)| {
+            let value: u64 = bits
+                .iter()
+                .filter(|&&(place, _)| (key >> place) & 1 == 1)
+                .map(|&(_, power)| 1u64 << power)
+                .sum();
+            format!("{name} = {value}")
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Run `compiled` on `device` with `engine` (taking `shots` shots for trajectories), and report.

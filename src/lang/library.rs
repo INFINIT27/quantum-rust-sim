@@ -22,9 +22,11 @@
 //!   `toffoli`, `cswap`).
 //! - `fourier`: the quantum Fourier transform and its inverse (`qft`, `iqft`), on a register of
 //!   any size.
-//! - `arithmetic`: adding a constant to a number held as phases, adding mod `N`, multiplying mod
-//!   `N` (`phi_add`, `c_phi_add`, `cc_phi_add`, `cc_add_mod`, `c_mult_mod`), the arithmetic of
-//!   Shor's algorithm.
+//! - `arithmetic`: writing a number into a register (`set`); adding one register to another
+//!   and subtracting it, in phases (`add`, `sub`) or with carries (`ripple_add`, `ripple_sub`,
+//!   built from `maj` and `uma`). Also adding a constant to a number held as phases, adding mod
+//!   `N` and multiplying mod `N` (`phi_add`, `c_phi_add`, `cc_phi_add`, `cc_add_mod`,
+//!   `c_mult_mod`), the arithmetic of Shor's algorithm.
 //!
 //! # How a gate is taken, and why only the gates named
 //!

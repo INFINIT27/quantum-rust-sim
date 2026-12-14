@@ -14,7 +14,7 @@ anything else in one.
 | --- | --- | --- |
 | `controlled.qsim` | `controlled` | `ccphase(x, y, t, θ)` and `cccphase(x, y, z, t, θ)`, phases controlled by two and three qubits, from controlled phases by `x + y − x⊕y = 2xy`; `toffoli(x, y, t)`; `cswap(c, a, b)`. |
 | `fourier.qsim` | `fourier` | `qft(b[])` and `iqft(b[])` on a register of any size: a number held as turns of `π·b/2ʲ` on qubit `j`, derived, and why our qubit order needs no swaps. |
-| `arithmetic.qsim` | `arithmetic` | `phi_add(b[], A)`, `c_phi_add`, `cc_phi_add`: adding a constant to a number held as phases, with no carries; `cc_add_mod(c1, c2, b[], anc, A, N)`: adding mod `N`, its sign bit and its helper; `c_mult_mod(c, x[], b[], anc, A, A_inverse, N)`: multiplying mod `N`, and uncomputation. Uses `controlled.cswap` and `fourier.qft`, `fourier.iqft`. |
+| `arithmetic.qsim` | `arithmetic` | `set(q[], n)`: writes `n mod 2^len(q)` into a register at 0, one X per bit that is 1, bit `k` found as `(n % 2^(k+1) − n % 2^k)/2^k` and applied by a loop that runs once or not at all; a negative `n` as its two's complement. Adding one register to another and subtracting it, two ways. `add(a[], b[])` and `sub(a[], b[])` work in phases: `b ← b ± a`, where each bit of `a` turns qubit `j ≥ k` of `b` by `π/2^(j−k)`, with no helper qubit. `ripple_add(a[], b[], c)` and `ripple_sub` work with carries: `maj`, going up the columns, keeps each carry in `a`'s own qubit; `uma`, coming back down, writes the sum bit and clears the carry; subtraction goes through the complement. Then Shor's arithmetic: `phi_add(b[], A)`, `c_phi_add`, `cc_phi_add`: adding a constant to a number held as phases, with no carries; `cc_add_mod(c1, c2, b[], anc, A, N)`: adding mod `N`, its sign bit and its helper; `c_mult_mod(c, x[], b[], anc, A, A_inverse, N)`: multiplying mod `N`, and uncomputation. Uses `controlled.toffoli`, `controlled.cswap` and `fourier.qft`, `fourier.iqft`. |
 
 ## Sources
 
@@ -38,8 +38,39 @@ None: every gate is derived in its comments, from the built-in gates (`controlle
 `../../../tst/lang/library_tests.rs`: every gate imports; `use` takes only what it names; a library
 gate keeps its own helpers whatever the program defines; the errors of `use`; and each gate on
 every input against what its derivation says (Toffoli, controlled swap, the triply controlled
-phase by phase kickback, the Fourier form of every number on 1 to 4 qubits, adding as phases, the
-modular adder, the modular multiplier).
+phase by phase kickback, the Fourier form of every number on 1 to 4 qubits, adding as phases, both
+register adders and subtractors on every pair of 3-bit numbers and on a superposition, their
+two-qubit gate counts against the derived ones, the modular adder, the modular multiplier).
+
+## The two adders on a noisy chip
+
+The gate counts are derived in `arithmetic.qsim`: `(3n² − n)/2` two-qubit gates for the Fourier
+adder and `14n` for the ripple adder, so the Fourier one is smaller up to 9 bits.
+
+Both were run with `qsim` (2026-12-13) on this chip:
+
+- every pair of qubits linked;
+- `T1` 100 µs and `T2` 80 µs;
+- two-qubit gates of 300 ns with a published 1% error;
+- one-qubit gates of 30 ns with 0.1%;
+- no readout error.
+
+The table gives the probability of reading the right sum of `(2ⁿ − 3) + (2ⁿ − 2)`:
+
+| Bits | Fourier `add` | Ripple `ripple_add` | Engine |
+| --- | --- | --- | --- |
+| 3 | 0.848 | 0.640 | exact |
+| 4 | 0.716 | 0.504 | exact |
+| 5 | 0.546 ± 0.008 | 0.382 ± 0.008 | trajectories, 4000 shots |
+| 6 | 0.389 ± 0.008 | 0.298 ± 0.007 | trajectories, 4000 shots |
+
+At these sizes, the adder with fewer gates wins. This chip leaves out two things that favour the
+ripple adder:
+
+- **Only neighbours are linked on a real chip.** The Fourier adder joins every qubit of `a` to
+  most of `b`, which needs swaps there. The ripple adder only joins neighbouring columns.
+- **A small error in every phase** hurts the Fourier adder's smallest turns, `π/2^(n−1)`, the
+  most. The chip above has no such error.
 
 ## Adding a module
 

@@ -1,0 +1,61 @@
+# Adding with carries: b <- a + b on 3-bit numbers, the school method made reversible.
+#
+# The numbers. a = a0 + 2a1 + 4a2 and b = b0 + 2b1 + 4b2, each bit a qubit. a is put in a
+# superposition of 4 and 5 (a0 by H, a2 by X), and b is 3, so one run adds both:
+#
+#     4 + 3 = 7,   5 + 3 = 8, which wraps to 0 in 3 bits.
+#
+# 5 + 3 carries out of every column, so the carry goes all the way up.
+#
+# Ideal: half the time a = 4 and sum = 7, half the time a = 5 and sum = 0, never mixed up, and the
+# helper c always back at 0.
+#
+# The method, column by column (derived in full in the library, arithmetic.qsim). Column k adds
+# a_k, b_k and the carry that comes in; its sum bit is a_k xor b_k xor carry, its carry out the
+# majority of the three. A quantum circuit cannot throw a carry away, so:
+#
+# - Going up, maj(carry, b_k, a_k) leaves the carry out in a_k's own qubit, where the next
+#   column reads it: the first column's carry in is the helper c, at 0; the next one's is a0.
+# - Coming down, uma(carry, b_k, a_k) undoes maj, puts a_k back, and writes the sum bit into b_k.
+#   The columns go from the top down, because each uma needs its carry still in the qubit below,
+#   and the next uma is the one that puts that qubit back.
+#
+# The qubits are declared column by column, c, b0, a0, b1, a1, b2, a2, so the drawing shows each
+# step on three neighbouring wires: three maj boxes stepping up, three uma boxes stepping down.
+# The library's ripple_add(a, b, c) is these six steps, on registers.
+#
+# The inputs are flipped one qubit at a time: the library's set writes a number into a register,
+# and here a and b are not registers, so that the columns can sit side by side.
+#
+# On the chip: 6 steps of 7 two-qubit gates each, 42 at 1% error (0.99^42 = 0.66 get through
+# them all), over 12 µs of relaxation and crosstalk, and 7 readouts: the right pair comes up
+# about a third of the time (0.35). "Adding in phases" does the same sum with 12.
+
+use arithmetic.maj, arithmetic.uma
+
+qubit c, b0, a0, b1, a1, b2, a2
+bit sum[3], seen[3], helper
+
+# a = 4 or 5, b = 3.
+a0.h
+a2.x
+b0.x
+b1.x
+
+# Up: each column's carry into a_k.
+c.maj(b0, a0)
+a0.maj(b1, a1)
+a1.maj(b2, a2)
+
+# Down: each sum bit into b_k, each carry unmade.
+a1.uma(b2, a2)
+a0.uma(b1, a1)
+c.uma(b0, a0)
+
+b0 => sum[0]
+b1 => sum[1]
+b2 => sum[2]
+a0 => seen[0]
+a1 => seen[1]
+a2 => seen[2]
+c => helper

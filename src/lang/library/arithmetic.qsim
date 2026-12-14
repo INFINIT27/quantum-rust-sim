@@ -1,9 +1,23 @@
-# arithmetic: adding and multiplying by constants, mod N, as Shor's algorithm needs.
+# arithmetic: adding and subtracting numbers held in qubits; adding and multiplying by constants,
+# mod N, as Shor's algorithm needs.
 #
+#   use arithmetic.set
+#   use arithmetic.add, arithmetic.sub, arithmetic.ripple_add, arithmetic.ripple_sub
+#   use arithmetic.maj, arithmetic.uma
 #   use arithmetic.phi_add, arithmetic.c_phi_add, arithmetic.cc_phi_add
 #   use arithmetic.cc_add_mod, arithmetic.c_mult_mod
 #
-# Built in layers, each gate from the ones above it:
+# Two ways to add one register to another, both b <- b + a and b <- b - a (mod 2^len(b)), with a
+# left as it was, so both inputs can be superpositions and one run adds every pair at once:
+#
+# - add, sub: in phases, through the Fourier form. No helper qubit, every gate a controlled
+#   phase, about 1.5·n² two-qubit gates for n-bit numbers, some of them very small turns.
+# - ripple_add, ripple_sub: the school method, column by column with a carry, from CNOTs and
+#   Toffolis, which only ever flip bits. One helper qubit, about 14·n two-qubit gates.
+#
+# So the Fourier adder is the smaller one up to about 9 bits, and the ripple adder beyond.
+#
+# Then Shor's arithmetic, built in layers, each gate from the ones above it:
 #
 #   adding a constant -> adding a constant mod N -> multiplying by a constant mod N
 #
@@ -13,8 +27,156 @@
 #   b + A - N can go below zero and show it in its top bit.
 # - anc, 1 qubit: remembers whether a subtraction of N was undone. Starts and ends at 0.
 
-use controlled.cswap
+use controlled.toffoli, controlled.cswap
 use fourier.qft, fourier.iqft
+
+# ---- Writing a number into a register -----------------------------------------------------------
+#
+# q.set(n): a register at 0 comes out holding n mod 2^len(q), bit k worth 2^k as everywhere here.
+# Every qubit starts at |0>, so writing n is flipping (x) the qubits of the bits of n that are 1.
+#
+# Bit k of n, from the remainder alone. n % 2^k keeps the bits of n below k, and n % 2^(k+1) the
+# bits up to k, so their difference is bit k's worth: 2^k if the bit is 1, 0 if not. Divided by
+# 2^k, it is the bit itself, 0 or 1, exactly.
+#
+# Flipping only when the bit is 1, with no `if` in the language: a loop from 0 up to the bit runs
+# once when the bit is 1, and not at all when it is 0 (a range whose end is at its start is
+# empty). So exactly the X gates n needs are written, and nothing on the other qubits: on a
+# device, no gate time or gate error is spent on a qubit that stays at 0.
+#
+# Numbers that do not fit. The remainder is never negative (`%`, in `compiler.rs`), so the bits
+# are those of n mod 2^len(q): bits above the register are dropped, and a negative n is written as
+# 2^len(q) + n, its two's complement, the same number mod 2^len(q). So q.set(-1) sets every bit,
+# and on 3 qubits q.set(-2) writes 6, which is what 3 - 5 gives in 3-bit arithmetic.
+#
+# On a register not at 0, it flips the bits of n: it XORs n in. Applied twice, it undoes itself.
+gate set(q[], n) {
+  for k in 0..len(q) {
+    for once in 0..(n % 2^(k + 1) - n % 2^k) / 2^k { q[k].x }
+  }
+}
+
+# ---- Adding a register, in phases ---------------------------------------------------------------
+#
+# b <- b + a mod 2^m, where m = len(b) and len(a) <= m. b is a number in bits before and after;
+# inside, it is held in its Fourier form (`fourier`): qubit j turned by pi·b/2^j.
+#
+# Adding a constant A turns qubit j by pi·A/2^j (phi_add, below). Here A is a, which is not known:
+# it is in qubits, maybe in a superposition. But a = sum of a_k·2^k, so the turn is
+#
+#     pi·a/2^j = sum over k of a_k·pi·2^(k-j),
+#
+# one piece per bit of a, there only when a_k = 1: a phase on b[j] controlled by a[k]. For k > j
+# the piece is pi·2^(k-j), a whole number of full turns (2 pi, 4 pi, ...), which does nothing, so
+# only k <= j is needed, with the turn pi/2^(j-k). This is the same reason the sum wraps mod 2^m:
+# bits worth 2^m or more turn every qubit by whole turns.
+#
+# Why a is left alone: a controlled phase changes only the phase of the states where both qubits
+# are 1. a's bits are never flipped, so a's state in the computational basis is unchanged, and each
+# basis state |a>|b> goes to |a>|a + b>, a different one for each (a, b). A gate that maps basis
+# states one to one, with no phases left over, keeps a superposition of inputs a superposition of
+# sums.
+#
+# Subtracting: the same turns, the other way. That undoes add exactly (each piece undone by its
+# opposite turn), so it maps a + b back to b: b <- b - a mod 2^m.
+#
+# Cost: m(m - 1)/2 controlled phases for each transform, and len(a)·m minus a triangle for the
+# turns; for len(a) = m = n, about 1.5·n². The smallest turn is pi/2^(m-1), which a device with a
+# small error in every phase turns by about as much as it means.
+
+# b <- b + a mod 2^len(b), for len(a) <= len(b).
+gate add(a[], b[]) {
+  b.qft
+  for k in 0..len(a) {
+    for j in k..len(b) { a[k].controlled_phase(b[j], pi/2^(j - k)) }
+  }
+  b.iqft
+}
+
+# b <- b - a mod 2^len(b), for len(a) <= len(b): add's turns, the other way.
+gate sub(a[], b[]) {
+  b.qft
+  for k in 0..len(a) {
+    for j in k..len(b) { a[k].controlled_phase(b[j], -pi/2^(j - k)) }
+  }
+  b.iqft
+}
+
+# ---- Adding a register, with carries ------------------------------------------------------------
+#
+# b <- b + a mod 2^n, for registers of the same length n, and c a helper qubit at 0, which is at 0
+# again at the end. The school method: column k adds a_k, b_k and the carry c_k that comes in,
+#
+#     sum bit   s_k     = a_k xor b_k xor c_k,
+#     carry out c_(k+1) = 1 when at least two of a_k, b_k, c_k are 1 (their majority),
+#
+# with c_0 = 0. A classical adder writes the sum over b and throws the carries away. A quantum
+# circuit cannot throw anything away: every gate is reversible, so a carry once made has to be
+# kept, or unmade. Unmade it must be: a carry left in a helper qubit is entangled with the numbers,
+# so a superposition of inputs would no longer be a superposition of sums alone.
+#
+# The trick: keep each carry in a qubit that is already there. Column k's carry goes into a_k's
+# qubit (maj), the next column reads it from there, and on the way back down each column puts a_k
+# back and writes its sum bit into b_k (uma). Only column 0's carry, 0, needs a qubit of its own.
+#
+# maj(c, b, a): from c, b, a to c xor a, b xor a, majority(a, b, c).
+#   b xor= a, c xor= a (two CNOTs), then a xor= (b xor a)(c xor a) (a Toffoli). Check the last:
+#   a = 0 gives b·c, which is the majority of 0, b, c (both must be 1). a = 1 gives
+#   1 xor (not b)(not c) = b or c, which is the majority of 1, b, c (one more is enough).
+#
+# uma(c, b, a): from c xor a, b xor a, majority(a, b, c), back to c, a xor b xor c, a.
+#   It undoes maj's pieces in the opposite order: the Toffoli first (its controls still hold
+#   b xor a and c xor a, so it takes the same product back off, leaving a), then c xor= a, giving
+#   c back. maj's last undo would be b xor= a, giving b back; instead b xor= c gives
+#   (a xor b) xor c, the sum bit.
+#
+# The order. maj goes up the columns: column 0 with c, b[0], a[0]; column k with a[k-1] (which now
+# holds c_k), b[k], a[k]. After the last, a[n-1] holds c_n, the carry out of the whole sum, which
+# mod 2^n is dropped. Then uma comes back down, column n-1 first: each column's uma needs its carry
+# still in a[k-1], and column k-1's uma, which comes next, is what restores a[k-1]. At the end a
+# is a again, c is 0 again, and b holds the sum.
+#
+# For the whole sum, carry included, give both registers one more qubit at 0: a + b < 2^(n+1).
+#
+# Cost: 2n maj and uma, each two CNOTs and a Toffoli. A Toffoli is three controlled phases and two
+# CNOTs (`controlled`), so 14n two-qubit gates. Every turn is pi or a quarter of it, whatever n is.
+
+# Column step up: c, b, a -> c xor a, b xor a, majority(a, b, c).
+gate maj(c, b, a) {
+  a.cnot(b)
+  a.cnot(c)
+  c.toffoli(b, a)
+}
+
+# Column step down: undoes maj, but leaves the sum bit a xor b xor c in b.
+gate uma(c, b, a) {
+  c.toffoli(b, a)
+  a.cnot(c)
+  c.cnot(b)
+}
+
+# b <- b + a mod 2^n, for len(a) = len(b) = n; c a helper qubit, 0 before and after.
+gate ripple_add(a[], b[], c) {
+  c.maj(b[0], a[0])
+  for k in 1..len(a) { a[k - 1].maj(b[k], a[k]) }
+  for i in 1..len(a) { a[len(a) - 1 - i].uma(b[len(a) - i], a[len(a) - i]) }
+  c.uma(b[0], a[0])
+}
+
+# b <- b - a mod 2^n, for len(a) = len(b) = n; c a helper qubit, 0 before and after.
+#
+# Through the complement, so that the adder serves for both. Flipping every bit of an n-bit number
+# x gives (2^n - 1) - x: each bit becomes 1 minus itself. So flip b, add a, flip again:
+#
+#     (2^n - 1) - ((2^n - 1) - b + a) = b - a.
+#
+# (Running ripple_add backwards would also subtract, as each of its gates is its own inverse; this
+# needs no second copy of it.)
+gate ripple_sub(a[], b[], c) {
+  for k in 0..len(b) { b[k].x }
+  a.ripple_add(b, c)
+  for k in 0..len(b) { b[k].x }
+}
 
 # ---- Adding a constant --------------------------------------------------------------------------
 #

@@ -1,0 +1,47 @@
+# Adding in phases: b <- a + b on 3-bit numbers, with no carries at all.
+#
+# The same sum as "Adding with carries": a in a superposition of 4 and 5, b = 3, so the sum is
+# 7 or 0 (8 wraps in 3 bits).
+#
+# Ideal: half the time a = 4 and sum = 7, half the time a = 5 and sum = 0.
+#
+# The method (derived in full in the library, fourier.qsim and arithmetic.qsim).
+#
+# 1. qft holds b as turns instead of bits: qubit j turned by pi·b/2^j. Every turn is in
+#    proportion to b, so adding to b is turning further.
+# 2. Adding a turns qubit j further by pi·a/2^j. As a = a0 + 2a1 + 4a2, that is one piece per bit
+#    of a, there only when that bit is 1: a phase on b[j] controlled by a[k], of pi·2^k/2^j. When
+#    k > j the piece is a whole number of full turns and does nothing, which is also why the sum
+#    wraps at 8. That leaves six controlled phases: pi from a[k] onto b[k], pi/2 onto the qubit
+#    above, pi/4 onto the one above that.
+# 3. iqft turns b back into bits, now a + b.
+#
+# The inputs are written with set (arithmetic.set): a = 4, then H on a[0] for 4 or 5, and b = 3.
+#
+# The drawing: a qft box on b, six controlled phases from a to b, an iqft box. The library's
+# add(a, b) is these steps, on registers of any size.
+#
+# Fewer gates than with carries: 12 two-qubit gates here against 42, though some turns are small
+# (pi/4), and on a chip of neighbours only, a[0] to b[2] would need swaps. On this chip, where
+# every pair is linked, fewer gates win: the right pair comes up about two times in three (0.68),
+# against 0.35 with carries.
+
+use arithmetic.set
+use fourier.qft, fourier.iqft
+
+qubit a[3], b[3]
+bit sum[3], seen[3]
+
+# a = 4 or 5, b = 3.
+a.set(4)
+a[0].h
+b.set(3)
+
+b.qft
+for k in 0..3 {
+  for j in k..3 { a[k].controlled_phase(b[j], pi/2^(j - k)) }
+}
+b.iqft
+
+b => sum
+a => seen

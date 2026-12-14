@@ -1,0 +1,50 @@
+# Subtracting: b <- b - a on 3-bit numbers, with the adder run between two flips.
+#
+# The numbers. set writes a number into a register, bit k worth 2^k (the library's
+# arithmetic.set). a is set to 4, then H on a[0] makes it 4 and 5 at once; b is set to 3. One
+# run subtracts both:
+#
+#     3 - 4 = -1,   3 - 5 = -2.
+#
+# Below zero in 3 bits. A 3-bit register counts mod 8, so -1 is held as 8 - 1 = 7 and -2 as
+# 8 - 2 = 6: the same numbers mod 8 (two's complement). Adding 4 back to 7 gives 11 = 3 mod 8,
+# so 7 really is "3 - 4" here.
+#
+# Ideal: half the time a = 4 and diff = 7 (that is, -1), half the time a = 5 and diff = 6 (-2),
+# and the helper c always back at 0.
+#
+# The method: subtracting with the adder. Flipping every bit of a 3-bit number x gives 7 - x
+# (each bit becomes 1 minus itself, and 7 = 111). So:
+#
+#     flip b:       7 - b
+#     add a:        7 - b + a
+#     flip again:   7 - (7 - b + a) = b - a
+#
+# The flips are the X gates on b before and after the adder's box, and the box is ripple_add,
+# drawn step by step in "Adding with carries". The library's ripple_sub is these three lines;
+# sub does the same in phases, with every turn of add the other way.
+#
+# On the chip: the same 42 two-qubit gates as "Adding with carries", and the right pair comes up
+# 0.41 of the time, against 0.35 there. The difference is energy decay: only a qubit at 1 can
+# decay, and the two runs keep different qubits at 1. For example, b goes into the adder as 4
+# here (one 1, after the flip) and as 3 there (two 1s). With T1 made very long, both come out near
+# 0.5 (checked with qsim).
+
+use arithmetic.set, arithmetic.ripple_add
+
+qubit a[3], b[3], c
+bit diff[3], seen[3], helper
+
+# a = 4 or 5, b = 3.
+a.set(4)
+a[0].h
+b.set(3)
+
+# b - a, as the complement of (the complement of b) + a.
+b.x
+a.ripple_add(b, c)
+b.x
+
+b => diff
+a => seen
+c => helper
