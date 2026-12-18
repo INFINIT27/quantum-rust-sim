@@ -4,6 +4,42 @@ Day-by-day record of changes to `quantum-sim`, newest first. One `##` heading pe
 (`YYYY-MM-DD`), grouped under `Added` / `Changed` / `Removed` / `Fixed` / `Docs`. Each entry says
 what changed and why.
 
+## 2026-12-14
+
+### Added
+
+- **A `logic` module: classical logic, made reversible.** A classical AND forgets its inputs,
+  and a quantum gate cannot forget. So each gate keeps `a` and `b` and flips a third qubit by the
+  answer, `t ← t ⊕ f(a, b)`. The gates:
+  - `and`, a Toffoli;
+  - `or` and `nor`, by De Morgan's law, `NOT (a OR b) = NOT a AND NOT b`, which spends one-qubit
+    flips in place of CNOTs;
+  - `xor`, two CNOTs;
+  - `nand` and `xnor`, one more flip of `t`;
+  - `not(q[])`, which flips a whole register;
+  - `and_bits`, `or_bits`, `xor_bits`, bit by bit on registers.
+
+  `ripple_sub` now flips `b` with `not`.
+- **Comparing two registers** (`arithmetic.less`, `arithmetic.equal`). `a < b` is the carry out of
+  `NOT a + b`: the `maj` steps of the ripple adder work it out, a CNOT copies it into `t`, and the
+  new `unmaj` steps take the carries away again (uncomputation). `equal` is two comparisons,
+  since exactly one of `<`, `>` and `=` holds. `14n + 1` and `28n + 2` two-qubit gates.
+- **Multiplying two registers** (`arithmetic.mul`): `p ← p + a·b mod 2^len(p)`, shift-and-add.
+  For each bit `a[i]`, `b·2^i` is added in phases, controlled by `a[i]` (the new
+  `c_phi_add_at`). The product goes into a new register because multiplying in place by an even
+  number cannot be undone. `3n³ + 9n² − 2n` two-qubit gates for `n`-bit numbers.
+- **Dividing two registers** (`arithmetic.divide`): `r ← r mod d` and `q ← ⌊r/d⌋`, by restoring
+  long division. Each quotient bit, from the top, always subtracts `d·2^i` (the new
+  `phi_sub_at`), reads the sign from the top qubit of `r` into `q[i]`, and adds `d·2^i` back if
+  it went below zero. The sign that decided is the quotient bit, so nothing is left to clean up.
+- **Four lab examples:** "Multiplying" (3 × 2 or 3), "Dividing" (6 or 7 by 3), "Logic gates" (a
+  whole truth table in one run) and "Comparing numbers" (every 2-bit `a` against 2).
+  - On the lab's chip they read 0.15, 0.10, 0.73 and 0.31.
+  - The multiplier comes out at less than half the carry adder's 0.35, although gate errors alone
+    would put them close (`0.99⁵⁶ = 0.57` against `0.99⁴² = 0.66`). Its number is held in phases,
+    which dephasing and the ZZ coupling turn. Measured with `qsim`, the loss splits between ZZ
+    coupling, relaxation and gate errors in roughly equal shares.
+
 ## 2026-12-13
 
 ### Added

@@ -1,0 +1,42 @@
+# Comparing numbers: is a less than b, and is it equal, for every a at once.
+#
+# a is a 2-bit number in the even superposition of 0, 1, 2 and 3 (H on each qubit), and b is 2.
+# The library's arithmetic.less flips lt when a < b, and arithmetic.equal flips eq when a = b,
+# each into a qubit at 0, with a and b left as they were.
+#
+# Ideal: each a a quarter of the time, each with its own answers:
+#
+#     a = 0:  lt = 1, eq = 0
+#     a = 1:  lt = 1, eq = 0
+#     a = 2:  lt = 0, eq = 1
+#     a = 3:  lt = 0, eq = 0
+#
+# and the helper c back at 0.
+#
+# How a comparison is made: it is the carry of an addition. Flipping every bit of a gives 3 - a,
+# and 3 - a + b reaches 4 (a carry out of 2 bits) exactly when b > a. So less flips a, runs the
+# carry steps of the ripple adder (maj, as in "Adding with carries") up the columns, copies the
+# last carry into lt, and runs the steps backwards to take the carries away again, then flips a
+# back. equal flips eq, then flips it again by a < b and by b < a: at most one of those holds,
+# so eq ends at 1 exactly when neither does.
+#
+# On the chip: 29 two-qubit gates for less and 58 for equal, and the right answers come up 0.31
+# of the time in all.
+
+use arithmetic.set, arithmetic.less, arithmetic.equal
+
+qubit a[2], b[2], c, lt, eq
+bit seen[2], less_than, equal_to, helper
+
+# a = 0, 1, 2, 3 at once; b = 2.
+a[0].h
+a[1].h
+b.set(2)
+
+a.less(b, c, lt)
+a.equal(b, c, eq)
+
+a => seen
+lt => less_than
+eq => equal_to
+c => helper

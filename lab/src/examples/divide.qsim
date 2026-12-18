@@ -1,0 +1,40 @@
+# Dividing: 6 / 3 and 7 / 3 at once, giving the quotient and the remainder.
+#
+# r, of 4 qubits, holds the dividend, set to 6 and then made 6 or 7 by H on r[0]. d = 3. q, of 2
+# qubits at 0, receives the quotient, and r is left holding the remainder (the library's
+# arithmetic.divide).
+#
+# Ideal: 6 = 2·3 + 0 and 7 = 2·3 + 1, so half the time quotient = 2 and remainder = 0, and half
+# the time quotient = 2 and remainder = 1. The quotient is the same in both; the remainder alone
+# tells them apart.
+#
+# The method is long division in binary, one quotient bit at a time from the top:
+#
+#     bit 1: does 3·2 = 6 go into r?  6 or 7: yes, so take 6 away (r = 0 or 1) and write 1.
+#     bit 0: does 3·1 = 3 go into r?  0 or 1: no, so write 0.
+#
+# The circuit cannot look at r to decide. So each step always takes d·2^i away, then reads the
+# sign of the result (r's top qubit, 1 when it went below zero) into q[i], and adds d·2^i back
+# only when q[i] says it went below. Then q[i] is flipped: it is 1 exactly when the subtraction
+# stood, which is the quotient's bit. The sign that decided is the answer, so nothing is left to
+# clean up, and r's top two qubits, at 0 before, are at 0 again.
+#
+# On the chip: 94 two-qubit gates, and a right pair comes up only 0.10 of the time. Long division
+# is the deepest of the four operations, and like "Multiplying" it holds r in phases throughout,
+# where dephasing and the ZZ coupling between neighbours turn it (see there).
+
+use arithmetic.set, arithmetic.divide
+
+qubit r[4], d[2], q[2]
+bit remainder[4], quotient[2], seen_d[2]
+
+# r = 6 or 7; d = 3.
+r.set(6)
+r[0].h
+d.set(3)
+
+r.divide(d, q)
+
+r => remainder
+q => quotient
+d => seen_d

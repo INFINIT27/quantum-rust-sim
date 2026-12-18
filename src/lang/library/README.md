@@ -14,7 +14,8 @@ anything else in one.
 | --- | --- | --- |
 | `controlled.qsim` | `controlled` | `ccphase(x, y, t, θ)` and `cccphase(x, y, z, t, θ)`, phases controlled by two and three qubits, from controlled phases by `x + y − x⊕y = 2xy`; `toffoli(x, y, t)`; `cswap(c, a, b)`. |
 | `fourier.qsim` | `fourier` | `qft(b[])` and `iqft(b[])` on a register of any size: a number held as turns of `π·b/2ʲ` on qubit `j`, derived, and why our qubit order needs no swaps. |
-| `arithmetic.qsim` | `arithmetic` | `set(q[], n)`: writes `n mod 2^len(q)` into a register at 0, one X per bit that is 1, bit `k` found as `(n % 2^(k+1) − n % 2^k)/2^k` and applied by a loop that runs once or not at all; a negative `n` as its two's complement. Adding one register to another and subtracting it, two ways. `add(a[], b[])` and `sub(a[], b[])` work in phases: `b ← b ± a`, where each bit of `a` turns qubit `j ≥ k` of `b` by `π/2^(j−k)`, with no helper qubit. `ripple_add(a[], b[], c)` and `ripple_sub` work with carries: `maj`, going up the columns, keeps each carry in `a`'s own qubit; `uma`, coming back down, writes the sum bit and clears the carry; subtraction goes through the complement. Then Shor's arithmetic: `phi_add(b[], A)`, `c_phi_add`, `cc_phi_add`: adding a constant to a number held as phases, with no carries; `cc_add_mod(c1, c2, b[], anc, A, N)`: adding mod `N`, its sign bit and its helper; `c_mult_mod(c, x[], b[], anc, A, A_inverse, N)`: multiplying mod `N`, and uncomputation. Uses `controlled.toffoli`, `controlled.cswap` and `fourier.qft`, `fourier.iqft`. |
+| `arithmetic.qsim` | `arithmetic` | `set(q[], n)`: writes `n mod 2^len(q)` into a register at 0, one X per bit that is 1, bit `k` found as `(n % 2^(k+1) − n % 2^k)/2^k` and applied by a loop that runs once or not at all; a negative `n` as its two's complement. Adding one register to another and subtracting it, two ways. `add(a[], b[])` and `sub(a[], b[])` work in phases: `b ← b ± a`, where each bit of `a` turns qubit `j ≥ k` of `b` by `π/2^(j−k)`, with no helper qubit. `ripple_add(a[], b[], c)` and `ripple_sub` work with carries: `maj`, going up the columns, keeps each carry in `a`'s own qubit; `uma`, coming back down, writes the sum bit and clears the carry; subtraction goes through the complement. Comparing: `less(a[], b[], c, t)` flips `t` when `a < b`, the carry out of `NOT a + b`, worked out by `maj`, copied, and taken away again by `unmaj` (uncomputation); `equal` from two comparisons, as exactly one of `<`, `>`, `=` holds. Multiplying: `mul(a[], b[], p[])` adds `a·b` into `p`, shift-and-add in phases (`c_phi_add_at`: adding `b·2^i` controlled by `a[i]`), and why it cannot be done in place. Dividing: `divide(r[], d[], q[])` leaves `r mod d` in `r` and writes `⌊r/d⌋` into `q`, by restoring long division: always subtract `d·2^i` (`phi_sub_at`), read the sign from the top qubit of `r`, add back when it went below zero. Then Shor's arithmetic: `phi_add(b[], A)`, `c_phi_add`, `cc_phi_add`: adding a constant to a number held as phases, with no carries; `cc_add_mod(c1, c2, b[], anc, A, N)`: adding mod `N`, its sign bit and its helper; `c_mult_mod(c, x[], b[], anc, A, A_inverse, N)`: multiplying mod `N`, and uncomputation. Uses `controlled.toffoli`, `controlled.cswap`, `fourier.qft`, `fourier.iqft` and `logic.not`. |
+| `logic.qsim` | `logic` | Classical logic made reversible: each gate keeps its inputs and flips a third qubit by the answer, `t ← t ⊕ f(a, b)`. `not(q[])` flips a register; `and(a, b, t)` is a Toffoli; `or` and `nor` by De Morgan's law, `NOT (a OR b) = NOT a AND NOT b`; `xor` two CNOTs; `nand`, `xnor` one more X. `and_bits`, `or_bits`, `xor_bits` on each bit of two registers. Uses `controlled.toffoli`. |
 
 ## Sources
 
@@ -40,7 +41,7 @@ gate keeps its own helpers whatever the program defines; the errors of `use`; an
 every input against what its derivation says (Toffoli, controlled swap, the triply controlled
 phase by phase kickback, the Fourier form of every number on 1 to 4 qubits, adding as phases, both
 register adders and subtractors on every pair of 3-bit numbers and on a superposition, their
-two-qubit gate counts against the derived ones, the modular adder, the modular multiplier).
+two-qubit gate counts against the derived ones, every logic gate on its truth table, `not` and the bitwise gates, `less` and `equal` on every pair of 3-bit numbers, `mul` on every pair of 2- and 3-bit numbers, `divide` for every dividend whose quotient fits, the gate counts of all four against the derived ones, the modular adder, the modular multiplier).
 
 ## The two adders on a noisy chip
 
@@ -71,6 +72,15 @@ ripple adder:
   most of `b`, which needs swaps there. The ripple adder only joins neighbouring columns.
 - **A small error in every phase** hurts the Fourier adder's smallest turns, `π/2^(n−1)`, the
   most. The chip above has no such error.
+
+The lab's chip (with readout errors and ZZ coupling between neighbours) shows a third thing: a
+number held in phases is exposed to phase noise for as long as it stays in its Fourier form.
+Multiplying 2-bit numbers with `mul` (56 two-qubit gates) finds the right product only 0.15 of
+the time, against 0.35 for the 3-bit carry adder with 42, where gate errors alone would leave
+0.57. Run with `qsim` on a copy of that chip (2026-12-14), turning off the ZZ coupling gives
+0.21, making `T1` and `T2` very long 0.26, and removing gate errors 0.25: each takes a share. A
+multiplier or divider built from the carry adder, which holds its numbers in bits, is not built
+yet.
 
 ## Adding a module
 

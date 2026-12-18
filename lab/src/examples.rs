@@ -25,6 +25,14 @@ pub enum Example {
     AdderPhases,
     /// Subtracting through the complement: flip, add, flip back.
     Subtract,
+    /// Multiplying two numbers, one in superposition: shift-and-add, in phases.
+    Multiply,
+    /// Long division: quotient and remainder of a superposition of two dividends.
+    Divide,
+    /// AND, OR and XOR on every pair of input bits at once: a whole truth table.
+    LogicGates,
+    /// Is a less than b, and equal to it, for every a at once.
+    Compare,
     /// Grover's search: one marked item among 16, found in three queries.
     Grover,
     /// Shor's algorithm: 15 factored, by finding the period of 7^x mod 15.
@@ -33,7 +41,7 @@ pub enum Example {
 
 impl Example {
     /// Every example, in the order the lab lists them.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 15] = [
         Self::Bell,
         Self::Teleport,
         Self::ActiveReset,
@@ -43,6 +51,10 @@ impl Example {
         Self::AdderCarries,
         Self::AdderPhases,
         Self::Subtract,
+        Self::Multiply,
+        Self::Divide,
+        Self::LogicGates,
+        Self::Compare,
         Self::Grover,
         Self::Shor15,
     ];
@@ -59,6 +71,10 @@ impl Example {
             Self::AdderCarries => "Adding with carries",
             Self::AdderPhases => "Adding in phases",
             Self::Subtract => "Subtracting",
+            Self::Multiply => "Multiplying",
+            Self::Divide => "Dividing",
+            Self::LogicGates => "Logic gates",
+            Self::Compare => "Comparing numbers",
             Self::Grover => "Grover: search among 16",
             Self::Shor15 => "Shor: factoring 15",
         }
@@ -76,6 +92,10 @@ impl Example {
             Self::AdderCarries => include_str!("examples/adder_carries.qsim"),
             Self::AdderPhases => include_str!("examples/adder_phases.qsim"),
             Self::Subtract => include_str!("examples/subtract.qsim"),
+            Self::Multiply => include_str!("examples/multiply.qsim"),
+            Self::Divide => include_str!("examples/divide.qsim"),
+            Self::LogicGates => include_str!("examples/logic_gates.qsim"),
+            Self::Compare => include_str!("examples/compare.qsim"),
             Self::Grover => include_str!("examples/grover.qsim"),
             Self::Shor15 => include_str!("examples/shor15.qsim"),
         }

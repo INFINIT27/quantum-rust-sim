@@ -93,8 +93,8 @@ fn use_takes_only_the_gates_it_names() {
     assert!(message.contains("`arithmetic` has no gate `qft`"));
     assert!(
         message.contains(
-            "add, c_mult_mod, c_phi_add, cc_add_mod, cc_phi_add, maj, phi_add, ripple_add, \
-             ripple_sub, set, sub, uma"
+            "add, c_mult_mod, c_phi_add, c_phi_add_at, cc_add_mod, cc_phi_add, divide, equal, \
+             less, maj, mul, phi_add, phi_sub_at, ripple_add, ripple_sub, set, sub, uma, unmaj"
         ),
         "{message}"
     );
@@ -497,4 +497,245 @@ fn set_writes_a_number_mod_2_to_the_m_with_one_x_per_bit_that_is_one() {
         ),
         0b1100
     );
+}
+
+/// A gate of two bits, as its truth table: the answer for each `a`, `b`.
+type TruthTable = fn(u64, u64) -> u64;
+
+/// `names` as the `&str`s `maps` takes.
+fn strs(names: &[String]) -> Vec<&str> {
+    names.iter().map(String::as_str).collect()
+}
+
+#[test]
+fn every_logic_gate_xors_its_truth_table_into_t_and_leaves_a_and_b() {
+    // Qubits a, b, t, on all eight inputs: each gate must give a, b, t ⊕ f(a, b), with f its
+    // truth table, and twice must give t back.
+    let uses = "use logic.and, logic.or, logic.xor, logic.nand, logic.nor, logic.xnor";
+    let names = ["a", "b", "t"];
+    let tables: [(&str, TruthTable); 6] = [
+        ("and", |a, b| a & b),
+        ("or", |a, b| a | b),
+        ("xor", |a, b| a ^ b),
+        ("nand", |a, b| 1 ^ (a & b)),
+        ("nor", |a, b| 1 ^ (a | b)),
+        ("xnor", |a, b| 1 ^ a ^ b),
+    ];
+    for input in 0..8u64 {
+        let (a, b, t) = (input & 1, (input >> 1) & 1, input >> 2);
+        for (gate, f) in tables {
+            let body = format!("a.{gate}(b, t)");
+            let out = maps(&Exact, uses, "qubit a, b, t", &names, input, &body);
+            assert_eq!(
+                out,
+                a | (b << 1) | ((t ^ f(a, b)) << 2),
+                "{gate} on {a}, {b}, t = {t}"
+            );
+            let body = format!("a.{gate}(b, t)\na.{gate}(b, t)");
+            let out = maps(&Exact, uses, "qubit a, b, t", &names, input, &body);
+            assert_eq!(out, input, "{gate} twice on {a}, {b}, t = {t}");
+        }
+    }
+}
+
+#[test]
+fn not_flips_every_bit_and_the_bitwise_gates_act_on_each_bit_apart() {
+    // NOT on 3 qubits gives 7 − x. Then a[2], b[2], t[2] on every input: t ⊕= a & b, a | b,
+    // a ^ b, bit by bit, with a and b kept.
+    let q = register("q", 3);
+    for x in 0..8u64 {
+        let out = maps(&Exact, "use logic.not", "qubit q[3]", &strs(&q), x, "q.not");
+        assert_eq!(out, 7 - x, "not {x}");
+    }
+    let names: Vec<String> = ["a", "b", "t"]
+        .iter()
+        .flat_map(|name| register(name, 2))
+        .collect();
+    let uses = "use logic.and_bits, logic.or_bits, logic.xor_bits";
+    let tables: [(&str, TruthTable); 3] = [
+        ("and_bits", |a, b| a & b),
+        ("or_bits", |a, b| a | b),
+        ("xor_bits", |a, b| a ^ b),
+    ];
+    for input in 0..64u64 {
+        let (a, b, t) = (input & 3, (input >> 2) & 3, input >> 4);
+        for (gate, f) in tables {
+            let body = format!("a.{gate}(b, t)");
+            let declare = "qubit a[2], b[2], t[2]";
+            let out = maps(&Exact, uses, declare, &strs(&names), input, &body);
+            assert_eq!(
+                out,
+                a | (b << 2) | ((t ^ f(a, b)) << 4),
+                "{gate}: {a}, {b}, t = {t}"
+            );
+        }
+    }
+}
+
+#[test]
+fn less_and_equal_compare_every_pair_of_three_bit_numbers_and_leave_no_trace() {
+    // a[3], b[3], the helper c and t, for every a and b and both values of t: t ⊕= [a < b] or
+    // [a = b], and a, b and c as they were. A carry left behind would show as a changed a or c.
+    let mut names: Vec<String> = register("a", 3);
+    names.extend(register("b", 3));
+    names.extend(["c".to_string(), "t".to_string()]);
+    let uses = "use arithmetic.less, arithmetic.equal";
+    let declare = "qubit a[3], b[3], c, t";
+    for a in 0..8u64 {
+        for b in 0..8u64 {
+            for t in 0..2u64 {
+                let input = a | (b << 3) | (t << 7);
+                for (body, answer) in [
+                    ("a.less(b, c, t)", a < b),
+                    ("b.less(a, c, t)", b < a),
+                    ("a.equal(b, c, t)", a == b),
+                ] {
+                    let out = maps(&Exact, uses, declare, &strs(&names), input, body);
+                    let expected = a | (b << 3) | ((t ^ u64::from(answer)) << 7);
+                    assert_eq!(out, expected, "{body} with a = {a}, b = {b}, t = {t}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn multiplying_adds_every_product_into_p_and_keeps_it_mod_2_to_the_len_of_p() {
+    // a[2], b[2], p[4], exactly: p + a·b mod 16, from p = 0 and from p = 5.
+    let mut names = register("a", 2);
+    names.extend(register("b", 2));
+    names.extend(register("p", 4));
+    for a in 0..4u64 {
+        for b in 0..4u64 {
+            for p in [0u64, 5] {
+                let input = a | (b << 2) | (p << 4);
+                let declare = "qubit a[2], b[2], p[4]";
+                let out = maps(
+                    &Exact,
+                    "use arithmetic.mul",
+                    declare,
+                    &strs(&names),
+                    input,
+                    "a.mul(b, p)",
+                );
+                assert_eq!(
+                    out,
+                    a | (b << 2) | (((p + a * b) % 16) << 4),
+                    "{p} + {a}·{b}"
+                );
+            }
+        }
+    }
+    // 3-bit numbers into p[6], the whole product, and into p[3], mod 8. Twelve and nine qubits,
+    // so the trajectory engine; each case is one basis state to another, so every shot agrees.
+    let engine = Trajectories { shots: 2, seed: 3 };
+    for len_p in [6usize, 3] {
+        let mut names = register("a", 3);
+        names.extend(register("b", 3));
+        names.extend(register("p", len_p));
+        let declare = format!("qubit a[3], b[3], p[{len_p}]");
+        for a in 0..8u64 {
+            for b in 0..8u64 {
+                let input = a | (b << 3);
+                let out = maps(
+                    &engine,
+                    "use arithmetic.mul",
+                    &declare,
+                    &strs(&names),
+                    input,
+                    "a.mul(b, p)",
+                );
+                let product = (a * b) % (1 << len_p);
+                assert_eq!(out, input | (product << 6), "{a}·{b} into {len_p} qubits");
+            }
+        }
+    }
+}
+
+#[test]
+fn dividing_leaves_the_remainder_in_r_and_writes_the_quotient_into_q() {
+    // r[4], d[2], q[2], exactly: every divisor d from 1 to 3 and every dividend whose quotient
+    // fits in q (r < 4d), the top qubits of r included. r must end as r mod d, q as ⌊r/d⌋, d as
+    // it was.
+    let mut names = register("r", 4);
+    names.extend(register("d", 2));
+    names.extend(register("q", 2));
+    for d in 1..4u64 {
+        for r in 0..4 * d {
+            let input = r | (d << 4);
+            let declare = "qubit r[4], d[2], q[2]";
+            let body = "r.divide(d, q)";
+            let out = maps(
+                &Exact,
+                "use arithmetic.divide",
+                declare,
+                &strs(&names),
+                input,
+                body,
+            );
+            assert_eq!(out, (r % d) | (d << 4) | ((r / d) << 6), "{r} / {d}");
+        }
+    }
+    // r[6], d[3], q[3] (twelve qubits, the trajectory engine): every 3-bit dividend, in the low
+    // half of r, by every divisor from 1 to 7. The high half of r ends at 0 again.
+    let engine = Trajectories { shots: 2, seed: 5 };
+    let mut names = register("r", 6);
+    names.extend(register("d", 3));
+    names.extend(register("q", 3));
+    for d in 1..8u64 {
+        for r in 0..8u64 {
+            let input = r | (d << 6);
+            let declare = "qubit r[6], d[3], q[3]";
+            let body = "r.divide(d, q)";
+            let out = maps(
+                &engine,
+                "use arithmetic.divide",
+                declare,
+                &strs(&names),
+                input,
+                body,
+            );
+            assert_eq!(out, (r % d) | (d << 6) | ((r / d) << 9), "{r} / {d}");
+        }
+    }
+}
+
+#[test]
+fn comparing_multiplying_and_dividing_cost_what_their_derivations_count() {
+    // Two-qubit gates in the compiled circuits, against the counts derived in arithmetic.qsim:
+    // less 14n + 1, equal 28n + 2, mul 3n³ + 9n² − 2n (p of 2n qubits), and divide
+    // (n + 1)L(L − 1) + 2nm(L + 3) + n with L = m + n.
+    let two_qubit = |program: &str| {
+        let compiled = compile(program).unwrap();
+        compiled
+            .circuit
+            .instructions()
+            .iter()
+            .filter(|i| matches!(i, crate::circuit::Instruction::Gate { qubits, .. } if qubits.len() == 2))
+            .count()
+    };
+    for n in 1..=5usize {
+        let uses = "use arithmetic.less, arithmetic.equal, arithmetic.mul";
+        let less = two_qubit(&format!(
+            "{uses}\nqubit a[{n}], b[{n}], c, t\na.less(b, c, t)"
+        ));
+        let equal = two_qubit(&format!(
+            "{uses}\nqubit a[{n}], b[{n}], c, t\na.equal(b, c, t)"
+        ));
+        let mul = two_qubit(&format!(
+            "{uses}\nqubit a[{n}], b[{n}], p[{}]\na.mul(b, p)",
+            2 * n
+        ));
+        assert_eq!(less, 14 * n + 1, "less, n = {n}");
+        assert_eq!(equal, 28 * n + 2, "equal, n = {n}");
+        assert_eq!(mul, 3 * n * n * n + 9 * n * n - 2 * n, "mul, n = {n}");
+        for m in 1..=4usize {
+            let l = m + n;
+            let divide = two_qubit(&format!(
+                "use arithmetic.divide\nqubit r[{l}], d[{m}], q[{n}]\nr.divide(d, q)"
+            ));
+            let derived = (n + 1) * l * (l - 1) + 2 * n * m * (l + 3) + n;
+            assert_eq!(divide, derived, "divide, m = {m}, n = {n}");
+        }
+    }
 }

@@ -1,0 +1,49 @@
+# Logic gates: a whole truth table in one run.
+#
+# AND, OR and XOR of two bits a and b, each written into a qubit of its own that starts at 0
+# (the library's logic module). A classical AND forgets its inputs: from an output 0 you cannot
+# tell 00 from 01 or 10. A quantum gate cannot forget, so these keep a and b and flip their own
+# qubit by the answer: t becomes t xor f(a, b), which is f(a, b) from t = 0.
+#
+# The inputs: H on a and on b puts each in 0 and 1 at once, so the pair is 00, 01, 10 and 11 at
+# once, each with amplitude 1/2. The gates work out every row together, and each row's answers
+# stay with its own a and b (entangled with them).
+#
+# Ideal: each measurement reads one row of the truth table, at random, each 1/4 of the time:
+#
+#     a b | and or xor
+#     0 0 |  0   0   0
+#     1 0 |  0   1   1
+#     0 1 |  0   1   1
+#     1 1 |  1   1   0
+#
+# and never a row with a wrong answer.
+#
+# How each is built: and is a Toffoli (flip t when both are 1); xor is two CNOTs (t xor a xor b);
+# or comes from De Morgan's law, NOT (a OR b) = (NOT a) AND (NOT b): flip a and b, AND them,
+# flip them back, flip t. The library also has nand, nor and xnor (one more flip of t), and
+# and_bits, or_bits, xor_bits on whole registers.
+#
+# On the chip: the three gates hold 12 two-qubit gates (5 in each Toffoli, 2 in the xor), and a
+# right row comes up 0.73 of the time in all. Gate errors alone would leave 0.99^12 = 0.89, and
+# five readouts, each wrong 2% to 4% of the time, about 0.97^5 = 0.86 of that: 0.77. Relaxation
+# takes the rest.
+
+use logic.and, logic.or, logic.xor
+
+qubit a, b, both, either, differ
+bit in_a, in_b, and_ab, or_ab, xor_ab
+
+# Every input at once.
+a.h
+b.h
+
+a.and(b, both)
+a.or(b, either)
+a.xor(b, differ)
+
+a => in_a
+b => in_b
+both => and_ab
+either => or_ab
+differ => xor_ab
