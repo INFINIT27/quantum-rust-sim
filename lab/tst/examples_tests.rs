@@ -2,7 +2,7 @@
 //! ideal run, on the exact engine.
 
 use quantum_sim::lang::compile;
-use quantum_sim::{Engine, Exact, Outcomes, Program};
+use quantum_sim::{Engine, Exact, Outcomes, Program, Trajectories};
 
 use super::*;
 
@@ -373,4 +373,132 @@ fn subtracting_3_minus_4_or_5_gives_7_or_6_which_are_minus_1_and_minus_2_mod_8()
         .map(|call| call.name.as_str())
         .collect();
     assert_eq!(names, ["set", "set", "ripple_add"]);
+}
+
+/// The probability of `example`'s right outcomes on the lab's chip.
+fn on_the_chip(example: Example, right: &[u64]) -> f64 {
+    let compiled = compile(example.source()).unwrap();
+    let model = crate::device::DevicePreset::Superconducting
+        .noise_model(compiled.circuit.num_qubits())
+        .unwrap();
+    let o = Exact
+        .outcomes(&model.compile(&compiled.circuit).unwrap())
+        .unwrap();
+    right.iter().map(|&x| o.probability(x)).sum()
+}
+
+/// Statistical comparisons allow five standard errors, so a seeded test always passes or always
+/// fails (`CONTRIBUTING.md`, section 2).
+const SIGMAS: f64 = 5.0;
+
+/// The fraction of `shots` trajectories of `example` on the lab's chip that read a right outcome.
+fn sampled_on_the_chip(example: Example, right: &[u64], shots: usize) -> f64 {
+    let compiled = compile(example.source()).unwrap();
+    let model = crate::device::DevicePreset::Superconducting
+        .noise_model(compiled.circuit.num_qubits())
+        .unwrap();
+    let o = Trajectories { shots, seed: 14 }
+        .outcomes(&model.compile(&compiled.circuit).unwrap())
+        .unwrap();
+    right.iter().map(|&x| o.probability(x)).sum()
+}
+
+/// The names of the boxes `example` is drawn with.
+fn calls(example: Example) -> Vec<String> {
+    let compiled = compile(example.source()).unwrap();
+    compiled
+        .gate_calls
+        .iter()
+        .map(|call| call.name.clone())
+        .collect()
+}
+
+// Bits in declared order, the first lowest: in_a, in_b, and_ab, or_ab, xor_ab.
+const TRUTH_TABLE: [u64; 4] = [
+    0,
+    1 | (1 << 3) | (1 << 4),
+    (1 << 1) | (1 << 3) | (1 << 4),
+    1 | (1 << 1) | (1 << 2) | (1 << 3),
+];
+
+#[test]
+fn the_logic_gates_read_every_row_of_the_truth_table_a_quarter_of_the_time() {
+    // a, b; then a AND b, a OR b, a XOR b. Each row 1/4, so nothing else ever comes up.
+    let o = ideal(Example::LogicGates);
+    for row in TRUTH_TABLE {
+        assert!(close(o.probability(row), 0.25), "row {row:05b}");
+    }
+    assert_eq!(calls(Example::LogicGates), ["and", "or", "xor"]);
+    let chip = on_the_chip(Example::LogicGates, &TRUTH_TABLE);
+    assert!(chip < 0.99f64.powi(12), "on the chip: {chip}");
+}
+
+// seen[0], seen[1], less_than, equal_to, helper: a = 0 and 1 are below b = 2, a = 2 equals it.
+const COMPARISONS: [u64; 4] = [1 << 2, 1 | (1 << 2), 2 | (1 << 3), 3];
+
+#[test]
+fn comparing_every_two_bit_a_with_2_gives_each_its_own_answers() {
+    let o = ideal(Example::Compare);
+    for outcome in COMPARISONS {
+        assert!(close(o.probability(outcome), 0.25), "{outcome:05b}");
+    }
+    assert_eq!(calls(Example::Compare), ["set", "less", "equal"]);
+    let chip = on_the_chip(Example::Compare, &COMPARISONS);
+    assert!(chip < 0.99f64.powi(29 + 58), "on the chip: {chip}");
+}
+
+// product in bits 0–3, a in 4–5, b in 6–7: 3·2 = 6 and 3·3 = 9.
+const PRODUCTS: [u64; 2] = [6 | (3 << 4) | (2 << 6), 9 | (3 << 4) | (3 << 6)];
+// remainder in bits 0–3, quotient in 4–5, d in 6–7: 6 = 2·3 + 0 and 7 = 2·3 + 1.
+const QUOTIENTS: [u64; 2] = [(2 << 4) | (3 << 6), 1 | (2 << 4) | (3 << 6)];
+
+#[test]
+fn multiplying_3_by_2_or_3_gives_6_or_9_and_dividing_6_or_7_by_3_gives_2_with_remainder_0_or_1() {
+    let o = ideal(Example::Multiply);
+    for outcome in PRODUCTS {
+        assert!(close(o.probability(outcome), 0.5), "{outcome:08b}");
+    }
+    let o = ideal(Example::Divide);
+    for outcome in QUOTIENTS {
+        assert!(close(o.probability(outcome), 0.5), "{outcome:08b}");
+    }
+    assert_eq!(calls(Example::Multiply), ["set", "set", "mul"]);
+    assert_eq!(calls(Example::Divide), ["set", "set", "divide"]);
+}
+
+#[test]
+fn on_the_chip_numbers_held_in_phases_lose_more_than_their_gate_count_says() {
+    // Gate errors alone would leave 0.99⁵⁶ = 0.57 for the multiplier, against 0.99⁴² = 0.66 for
+    // the carry adder. But phase noise (dephasing and ZZ coupling) turns the phases the
+    // multiplier holds its number in, so it comes up at less than half the carry adder's rate
+    // (0.15 against 0.35, measured on 2026-12-14).
+    //
+    // Sampled on the trajectory engine, as the exact engine on this circuit takes minutes in a
+    // debug build. 1000 shots give a standard error of at most √(0.25/1000) = 0.016 on each, and
+    // the margins are five of them, so the seeded test always passes or always fails.
+    let shots = 1000;
+    let error = (0.25f64 / shots as f64).sqrt();
+    let multiply = sampled_on_the_chip(Example::Multiply, &PRODUCTS, shots);
+    let carries = sampled_on_the_chip(Example::AdderCarries, &ADDER_OUTCOMES, shots);
+    assert!(
+        multiply + SIGMAS * error < 0.99f64.powi(56) / 2.0,
+        "multiply: {multiply}"
+    );
+    assert!(
+        multiply + SIGMAS * error < carries - SIGMAS * error,
+        "multiply {multiply} against carries {carries}"
+    );
+}
+
+#[test]
+#[ignore = "a long measurement: five minutes in a debug build"]
+fn on_the_chip_division_comes_up_less_often_than_multiplication() {
+    // Division is the deeper of the two (94 two-qubit gates against 56), and holds its number in
+    // phases just as long: 0.10 against 0.15 (2026-12-14).
+    let multiply = on_the_chip(Example::Multiply, &PRODUCTS);
+    let divide = on_the_chip(Example::Divide, &QUOTIENTS);
+    assert!(
+        divide < multiply,
+        "divide {divide} against multiply {multiply}"
+    );
 }

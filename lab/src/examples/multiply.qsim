@@ -1,0 +1,44 @@
+# Multiplying: p <- a·b, for b two numbers at once.
+#
+# a = 3 and b = 2 (set), then H on b[0] makes b both 2 and 3. p, of 4 qubits, starts at 0 and
+# receives the product (the library's arithmetic.mul, which adds a·b into p).
+#
+# Ideal: half the time b = 2 and product = 6, half the time b = 3 and product = 9, with a = 3
+# always. Two 2-bit numbers multiply to at most 3·3 = 9, below 16, so 4 qubits hold the whole
+# product.
+#
+# The method is the school one, in binary: a = a_0 + 2·a_1, so
+#
+#     a·b = a_0·b + a_1·(2b):
+#
+# for each bit of a that is 1, add b shifted up by that bit's place (shift-and-add). Each add is
+# done in phases, like "Adding in phases": p is held in its Fourier form, and adding b·2^i turns
+# p's qubit j by a turn controlled by a[i] and b[k] together, pi/2^(j - k - i). So the box is a
+# qft, the turns, and an iqft, all inside mul.
+#
+# Why into a new register, and not a <- a·b? Multiplying by an even number cannot be undone
+# (3·2 and 1·2 mod 4 are both 2), and every quantum gate can be. Writing into p keeps a and b, so
+# nothing is lost.
+#
+# On the chip: 56 two-qubit gates, and a right pair comes up only 0.15 of the time, below the 0.35
+# of "Adding with carries" with 42. Gate errors alone would leave 0.99^56 = 0.57. The rest is
+# phase noise: while p is in its Fourier form, the number is held in phases, and dephasing (T2)
+# and the always-on ZZ coupling between neighbours turn phases. The carry adder holds its numbers
+# in bits, which those leave alone. Checked with qsim on a copy of the chip: with no ZZ coupling
+# 0.21, with T1 and T2 made very long 0.26, with no gate error 0.25. Each takes its share.
+
+use arithmetic.set, arithmetic.mul
+
+qubit a[2], b[2], p[4]
+bit product[4], seen_a[2], seen_b[2]
+
+# a = 3; b = 2 or 3.
+a.set(3)
+b.set(2)
+b[0].h
+
+a.mul(b, p)
+
+p => product
+a => seen_a
+b => seen_b

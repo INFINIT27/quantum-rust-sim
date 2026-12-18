@@ -1,9 +1,11 @@
-# arithmetic: adding and subtracting numbers held in qubits; adding and multiplying by constants,
-# mod N, as Shor's algorithm needs.
+# arithmetic: adding, subtracting, comparing, multiplying and dividing numbers held in qubits;
+# adding and multiplying by constants, mod N, as Shor's algorithm needs.
 #
 #   use arithmetic.set
 #   use arithmetic.add, arithmetic.sub, arithmetic.ripple_add, arithmetic.ripple_sub
-#   use arithmetic.maj, arithmetic.uma
+#   use arithmetic.maj, arithmetic.uma, arithmetic.unmaj
+#   use arithmetic.less, arithmetic.equal
+#   use arithmetic.phi_sub_at, arithmetic.c_phi_add_at, arithmetic.mul, arithmetic.divide
 #   use arithmetic.phi_add, arithmetic.c_phi_add, arithmetic.cc_phi_add
 #   use arithmetic.cc_add_mod, arithmetic.c_mult_mod
 #
@@ -17,6 +19,12 @@
 #
 # So the Fourier adder is the smaller one up to about 9 bits, and the ripple adder beyond.
 #
+# From the adders:
+#
+# - less, equal: comparing, from the carry of an addition (t xor= [a < b], t xor= [a = b]).
+# - mul: p <- p + a·b, shift-and-add in phases.
+# - divide: r, q <- r mod d, floor(r/d), long division in phases.
+#
 # Then Shor's arithmetic, built in layers, each gate from the ones above it:
 #
 #   adding a constant -> adding a constant mod N -> multiplying by a constant mod N
@@ -29,6 +37,7 @@
 
 use controlled.toffoli, controlled.cswap
 use fourier.qft, fourier.iqft
+use logic.not
 
 # ---- Writing a number into a register -----------------------------------------------------------
 #
@@ -173,9 +182,175 @@ gate ripple_add(a[], b[], c) {
 # (Running ripple_add backwards would also subtract, as each of its gates is its own inverse; this
 # needs no second copy of it.)
 gate ripple_sub(a[], b[], c) {
-  for k in 0..len(b) { b[k].x }
+  b.not
   a.ripple_add(b, c)
-  for k in 0..len(b) { b[k].x }
+  b.not
+}
+
+# ---- Comparing two registers --------------------------------------------------------------------
+#
+# t xor= [a < b] for registers of the same length n, with c a helper at 0 (at 0 again at the end),
+# and a and b left as they were. [a < b] is 1 when a < b and 0 if not.
+#
+# A comparison is the carry of an addition. Flip a (logic.not): it becomes (2^n - 1) - a. Then
+#
+#     (2^n - 1) - a + b >= 2^n   exactly when   b >= a + 1,   that is, when a < b,
+#
+# so the carry out of NOT a + b, the bit worth 2^n, is [a < b]. The maj steps of ripple_add work
+# that carry out column by column and leave it in a[n-1]. A CNOT copies it into t. Then, unlike
+# the adder, nothing else is wanted: the maj steps are undone in the opposite order (unmaj, each
+# maj's pieces backwards, as every piece is its own inverse), which puts a and b back as they were
+# with the carries gone, and a is flipped back.
+#
+# Copying the answer out and running the computation backwards is uncomputation again: the
+# carries, left in the qubits, would be a record entangled with the inputs.
+#
+# a > b is b.less(a, c, t), with the registers the other way.
+#
+# Cost: 2n maj and unmaj, each 7 two-qubit gates, and the CNOT: 14n + 1.
+
+# maj backwards: c xor a, b xor a, majority -> c, b, a.
+gate unmaj(c, b, a) {
+  c.toffoli(b, a)
+  a.cnot(c)
+  a.cnot(b)
+}
+
+# t xor= [a < b], for len(a) = len(b); c a helper qubit, 0 before and after.
+gate less(a[], b[], c, t) {
+  a.not
+  c.maj(b[0], a[0])
+  for k in 1..len(a) { a[k - 1].maj(b[k], a[k]) }
+  a[len(a) - 1].cnot(t)
+  for i in 1..len(a) { a[len(a) - 1 - i].unmaj(b[len(a) - i], a[len(a) - i]) }
+  c.unmaj(b[0], a[0])
+  a.not
+}
+
+# t xor= [a = b], for len(a) = len(b); c a helper qubit, 0 before and after.
+#
+# Of a < b, b < a and a = b exactly one holds. So t flipped once, then by [a < b] and by [b < a],
+# is flipped by 1 xor [a < b] xor [b < a]; at most one of the last two is 1, so this is
+# 1 - [a < b] - [b < a] = [a = b]. Cost 28n + 2: two comparisons.
+gate equal(a[], b[], c, t) {
+  t.x
+  a.less(b, c, t)
+  b.less(a, c, t)
+}
+
+# ---- Adding a shifted register, in phases -------------------------------------------------------
+#
+# The step that multiplying and dividing are built from: with b in its Fourier form, add a·2^i,
+# the number a shifted up i places, or take it away. As for add, a = sum of a_k·2^k, so the turn
+# of qubit j is
+#
+#     pi·a·2^i/2^j = sum over k of a_k·pi/2^(j - k - i),
+#
+# a whole number of turns for j < k + i, so only j >= k + i is needed: a phase pi/2^(j - k - i) on
+# b[j] controlled by a[k]. Bits shifted past the top of b are whole turns too: mod 2^len(b).
+#
+# Controlled by one more qubit c: each phase is then wanted only when c and a[k] are both 1, a
+# phase controlled by two qubits, built as in controlled.ccphase from x + y - (x xor y) = 2xy:
+# half the turn from a[k], minus half from c xor a[k] (a CNOT from c makes a[k] hold it, and a
+# second puts it back), and half from c. The CNOTs are shared by every j of one k, as in
+# cc_phi_add. (If k + i >= len(b) there is no j, and the two CNOTs cancel: right, but two gates
+# for nothing. That happens only when b is too short to hold the whole product, below.)
+
+# b <- b - a·2^i, with b in its Fourier form.
+gate phi_sub_at(a[], b[], i) {
+  for k in 0..len(a) {
+    for j in k + i..len(b) { a[k].controlled_phase(b[j], -pi/2^(j - k - i)) }
+  }
+}
+
+# b <- b + a·2^i when c = 1, with b in its Fourier form.
+gate c_phi_add_at(c, a[], b[], i) {
+  for k in 0..len(a) {
+    for j in k + i..len(b) { a[k].controlled_phase(b[j], pi/2^(j - k - i)/2) }
+    c.cnot(a[k])
+    for j in k + i..len(b) { a[k].controlled_phase(b[j], -pi/2^(j - k - i)/2) }
+    c.cnot(a[k])
+    for j in k + i..len(b) { c.controlled_phase(b[j], pi/2^(j - k - i)/2) }
+  }
+}
+
+# ---- Multiplying two registers ------------------------------------------------------------------
+#
+# p <- p + a·b mod 2^len(p), with a and b left as they were. The school method in binary: write
+# a = sum of a_i·2^i, so
+#
+#     a·b = sum over i of a_i·(b·2^i):
+#
+# for each bit of a that is 1, add b shifted up i places. Shift-and-add, with each add controlled
+# by a[i] (c_phi_add_at), all inside one Fourier transform of p.
+#
+# How long p must be: a·b < 2^len(a)·2^len(b), so len(p) = len(a) + len(b) holds every product
+# whole. A shorter p keeps the product mod 2^len(p).
+#
+# Why not multiply in place (a <- a·b)? It cannot be undone when b = 0 (every a goes to 0), or
+# for b even mod 2^n (a and a + 2^(n-1) go to the same number), so it is not a unitary. Writing
+# into a fresh register keeps a and b, and keeping the inputs is what makes it reversible, as for
+# the logic gates.
+#
+# Cost, for len(a) = len(b) = n and len(p) = 2n: the two transforms are 2n(2n - 1) controlled
+# phases; pair (i, k) adds 3(2n - i - k) phases and 2 CNOTs, and those sum to 3(n^3 + n^2) +
+# 2n^2. In all 3n^3 + 9n^2 - 2n: 156 two-qubit gates for 3-bit numbers.
+gate mul(a[], b[], p[]) {
+  p.qft
+  for i in 0..len(a) { a[i].c_phi_add_at(b, p, i) }
+  p.iqft
+}
+
+# ---- Dividing two registers ---------------------------------------------------------------------
+#
+# Long division in binary: q <- q xor floor(r/d) and r <- r mod d, the quotient and the
+# remainder, with d left as it was and q at 0 before. len(r) = len(d) + len(q), and the quotient
+# must fit in q: r < d·2^len(q). (So a dividend in the low len(q) qubits of r, with the rest at 0,
+# always fits for d >= 1.)
+#
+# The school method tries each place of the quotient from the top, i = n - 1 down to 0 (n =
+# len(q)): does d·2^i go into what is left? If it does, take it away and write 1, if not write 0.
+# Then r = r_start - d·q at every step, and at the end r < d, the remainder.
+#
+# A quantum circuit cannot look at r to decide. So, for each i, it always takes d·2^i away, and
+# then reads the sign of the result into q[i] and puts d·2^i back when that sign says it went
+# below zero. That is restoring division; the steps:
+#
+# 1. r <- r - d·2^i (phi_sub_at).
+# 2. The sign. Before step i, r < d·2^(i+1) (true at the start, as the quotient fits, and kept by
+#    every step, below). Let L = len(r) = len(d) + n. If the result is at least 0, it is
+#    r - d·2^i < d·2^i < 2^(len(d) + i) <= 2^(L-1). If it is below 0, it is at least
+#    -d·2^i > -2^(L-1). Mod 2^L, a value below 0 is held as 2^L + value, at least 2^(L-1). So
+#    the top bit r[L-1] is 1 exactly when the result went below zero: it is the sign. It is a bit
+#    only outside the Fourier form, so iqft, a CNOT from r[L-1] into q[i], and qft.
+# 3. If q[i] = 1, add d·2^i back (c_phi_add_at). Now r is r - d·2^i if that was at least 0, and
+#    r as it was if not. Either way r < d·2^i: the condition for the next step.
+# 4. Flip q[i]. It is now 1 exactly when d·2^i was taken away: the quotient's bit i.
+#
+# Nothing has to be cleaned up: the sign that steered step 3 is the answer itself, kept in q.
+# The map (r, 0) -> (r mod d, floor(r/d)) can be undone, because r = d·q + (r mod d). The
+# helper qubits r had above the dividend come back to 0, since the remainder is below d.
+#
+# Between two steps, r's iqft and the next step's qft cancel, so r stays in its Fourier form from
+# the first step to the last, and leaves it only around each sign.
+#
+# With d = 0, nothing is ever taken away, every sign is 0, and q comes out all 1s with r left as
+# it was: no error, but no meaning either.
+#
+# Cost, with m = len(d): (n + 1) transform pairs of L(L - 1) phases; the subtractions, nm(L + 2)/2
+# phases, and the additions back 3 times that plus 2nm CNOTs; and n CNOTs for the signs. In all
+# (n + 1)L(L - 1) + 2nm(L + 3) + n: 94 two-qubit gates for m = n = 2.
+gate divide(r[], d[], q[]) {
+  r.qft
+  for s in 0..len(q) {
+    d.phi_sub_at(r, len(q) - 1 - s)
+    r.iqft
+    r[len(r) - 1].cnot(q[len(q) - 1 - s])
+    r.qft
+    q[len(q) - 1 - s].c_phi_add_at(d, r, len(q) - 1 - s)
+    q[len(q) - 1 - s].x
+  }
+  r.iqft
 }
 
 # ---- Adding a constant --------------------------------------------------------------------------

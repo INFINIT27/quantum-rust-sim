@@ -1,0 +1,107 @@
+# logic: the gates of classical logic (NOT, AND, OR, XOR and their negations), made reversible.
+#
+#   use logic.not, logic.and, logic.or, logic.xor, logic.nand, logic.nor, logic.xnor
+#   use logic.and_bits, logic.or_bits, logic.xor_bits
+#
+# Why classical logic needs care here. A classical AND gate takes two bits and gives one: from
+# its output 0 you cannot tell whether the inputs were 00, 01 or 10, so the gate forgets, and a
+# quantum gate never does. Every gate is a unitary, which can be undone, so it maps different
+# inputs to different outputs, and as many bits come out as go in.
+#
+# The way round it: keep the inputs, and write the answer into a third qubit t. Each gate here
+# maps
+#
+#     a, b, t   ->   a, b, t xor f(a, b),
+#
+# which is reversible whatever f is: applied twice, t xor f xor f = t. With t at 0, t comes out as
+# f(a, b). This is the same move as the adders, which keep a and write into b.
+#
+# On superpositions. f is worked out for every basis state at once: a and b in superpositions
+# give t entangled with them, each (a, b) with its own answer. Measuring all three reads one row
+# of the truth table, at random; one run of a program over every input gives the whole table
+# (the lab's "Logic gates").
+#
+# Single-qubit NOT is the built-in x (Pauli X flips |0> and |1>); not flips a whole register.
+
+use controlled.toffoli
+
+# ---- NOT ----------------------------------------------------------------------------------------
+#
+# Every qubit of q flipped: a number x of n bits becomes (2^n - 1) - x, each bit 1 minus itself.
+# This is the complement that arithmetic.ripple_sub subtracts with. It is its own inverse.
+gate not(q[]) {
+  for k in 0..len(q) { q[k].x }
+}
+
+# ---- AND, and NAND ------------------------------------------------------------------------------
+#
+# a AND b is 1 only when both are 1, which is exactly when the Toffoli flips its target
+# (`controlled`): t xor (a AND b). NAND is NOT AND: one more X on t, since t xor 1 = NOT t.
+gate and(a, b, t) {
+  a.toffoli(b, t)
+}
+
+gate nand(a, b, t) {
+  a.toffoli(b, t)
+  t.x
+}
+
+# ---- OR, and NOR, by De Morgan ------------------------------------------------------------------
+#
+# a OR b is 0 only when both are 0, so its negation is 1 only when both are 0: when NOT a and
+# NOT b are both 1. That is De Morgan's law,
+#
+#     NOT (a OR b) = (NOT a) AND (NOT b),
+#
+# checked on the four rows: 00 gives NOT 0 = 1 and 1 AND 1 = 1; 01, 10 and 11 give 0 on both
+# sides, as one of NOT a, NOT b is then 0. So: flip a and b, AND them into t (that is NOR), flip a
+# and b back, and flip t once more for OR.
+#
+# Another way is a OR b = a xor b xor (a AND b) (check: 11 gives 1 xor 1 xor 1 = 1), with two CNOTs
+# and a Toffoli. De Morgan's way spends single-qubit X gates in place of the CNOTs, and on a chip a
+# single-qubit gate is the cheaper one (on the lab's chip, 0.1% error against 1%).
+gate nor(a, b, t) {
+  a.x
+  b.x
+  a.toffoli(b, t)
+  a.x
+  b.x
+}
+
+gate or(a, b, t) {
+  a.nor(b, t)
+  t.x
+}
+
+# ---- XOR, and XNOR ------------------------------------------------------------------------------
+#
+# A CNOT from a into t is t xor a, and one from b then gives t xor a xor b. No Toffoli is needed:
+# XOR is addition mod 2, the sum bit of a column without its carry. XNOR (1 when a and b agree) is
+# NOT XOR.
+gate xor(a, b, t) {
+  a.cnot(t)
+  b.cnot(t)
+}
+
+gate xnor(a, b, t) {
+  a.cnot(t)
+  b.cnot(t)
+  t.x
+}
+
+# ---- Bit by bit, on registers -------------------------------------------------------------------
+#
+# The same on each bit of two numbers: t[k] xor= f(a[k], b[k]), for k up to len(a). As in a
+# processor's bitwise instructions, no bit affects another, so the gates of different k act on
+# different qubits.
+gate and_bits(a[], b[], t[]) {
+  for k in 0..len(a) { a[k].and(b[k], t[k]) }
+}
+
+gate or_bits(a[], b[], t[]) {
+  for k in 0..len(a) { a[k].or(b[k], t[k]) }
+}
+
+gate xor_bits(a[], b[], t[]) {
+  for k in 0..len(a) { a[k].xor(b[k], t[k]) }
+}
