@@ -1,4 +1,6 @@
-# A Bell pair: two qubits that always agree.
+## A Bell pair: two qubits that always agree.
+## Ideal: 00 or 11, half the time each, and never 01 or 10.
+#
 # H puts `a` in an equal superposition of 0 and 1; CNOT copies that onto `b`
 # without measuring it, so the pair is entangled: 00 or 11, half the time each.
 qubit a, b

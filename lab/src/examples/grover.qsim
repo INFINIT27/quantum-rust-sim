@@ -1,4 +1,5 @@
-# Grover's search: find the one marked item among 16 in three queries.
+## Grover's search: find the one marked item among 16 by asking about all at once, three times.
+## Ideal: the marked item, 11, with probability 0.96. On the chip only about 0.15.
 #
 # The problem. A function f marks one input w out of N = 2^n: f(w) = 1, f(x) = 0 otherwise. We
 # can only ask f. Classically, finding w takes N/2 questions on average. Grover's search asks

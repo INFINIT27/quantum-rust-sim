@@ -1,4 +1,5 @@
-# Shor's algorithm: factor N = 15, using a = 7.
+## Shor's algorithm: factor 15 by finding the period of 7^x mod 15.
+## Ideal: 0, 2, 4 or 6, a quarter each; the Shor panel below turns them into 15 = 3 × 5.
 #
 # The idea. If r is the period of a^x mod N (the smallest r > 0 with a^r = 1 mod N) and r is even,
 # then (a^(r/2) - 1)(a^(r/2) + 1) = a^r - 1 is a multiple of N, so each bracket shares a factor

@@ -1,4 +1,5 @@
-# Adding in phases: b <- a + b on 3-bit numbers, with no carries at all.
+## Adding in phases: the same sum as with carries, with no carries at all.
+## a is 4 and 5 at once, b is 3. Ideal: sum 7 or 0, half the time each, with fewer gates.
 #
 # The same sum as "Adding with carries": a in a superposition of 4 and 5, b = 3, so the sum is
 # 7 or 0 (8 wraps in 3 bits).

@@ -8,6 +8,8 @@
 //! - [`diagram`]: a circuit laid out as wires and columns.
 //! - [`device`]: the hardware presets, ideal or a superconducting chip.
 //! - [`examples`]: the example programs.
+//! - [`prose`]: comments and messages as formatted text: code, bold, paragraphs, lists.
+//! - [`saved`]: examples of one's own, saved to and deleted from a folder of the user's.
 //! - [`shor`]: the classical half of Shor's algorithm, from outcomes to the period and factors.
 //! - [`steps`]: the state between the circuit's columns, to show what each step did.
 //! - [`app`]: the window, with `eframe`.
@@ -23,6 +25,8 @@ pub mod device;
 pub mod diagram;
 pub mod examples;
 pub mod lab;
+pub mod prose;
+pub mod saved;
 pub mod shor;
 pub mod steps;
 
@@ -31,4 +35,5 @@ pub use device::DevicePreset;
 pub use diagram::{Diagram, Glyph, Item, Mark};
 pub use examples::Example;
 pub use lab::{EngineChoice, Lab, OutcomeRow, Report};
+pub use saved::{SavedExample, Shelf};
 pub use steps::{BasisRow, QubitView, Snapshot};

@@ -1,4 +1,6 @@
-# A GHZ state on five qubits: all 0 or all 1, half the time each.
+## A GHZ state: five qubits entangled together, all 0 or all 1.
+## Ideal: 00000 or 11111, half the time each. On the chip, other outcomes appear.
+#
 # On the chip, each CNOT and every idle qubit adds noise: watch the other outcomes appear.
 qubit q[5]
 bit m[5]

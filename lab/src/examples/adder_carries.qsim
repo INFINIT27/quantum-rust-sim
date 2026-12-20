@@ -1,4 +1,5 @@
-# Adding with carries: b <- a + b on 3-bit numbers, the school method made reversible.
+## Adding with carries: b <- a + b on 3-bit numbers, the school method made reversible.
+## a is 4 and 5 at once, b is 3. Ideal: sum 7 (a = 4) or 0 (a = 5, 8 wraps), half the time each.
 #
 # The numbers. a = a0 + 2a1 + 4a2 and b = b0 + 2b1 + 4b2, each bit a qubit. a is put in a
 # superposition of 4 and 5 (a0 by H, a2 by X), and b is 3, so one run adds both:

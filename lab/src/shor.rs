@@ -332,7 +332,9 @@ pub fn program(n: u64, a: u64) -> Result<String, String> {
     let t = 2 * work;
     let qubits = 2 * work + 3;
     let mut text = format!(
-        "# Shor's algorithm: factor N = {n} with a = {a}, on {qubits} qubits.\n\
+        "## Shor's algorithm: factor N = {n} with a = {a}, on {qubits} qubits.\n\
+         ## Outcomes cluster near multiples of 2^{t}/r; the Shor panel below turns them into \
+         the factors of {n}.\n\
          #\n\
          # Written by the lab's Shor panel. Phase estimation of U|y> = |{a}y mod {n}> gives m,\n\
          # {t} bits, with m/2^{t} close to s/r, where r is the period of {a}^x mod {n}. The Shor\n\

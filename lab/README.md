@@ -25,9 +25,16 @@ dependencies and only the app brings a window toolkit (`eframe`). It is a defaul
 
 ## The window
 
-- **Toolbar:** load an example, open a module of the language's library (the gates a program
-  takes with `use module.gate`, with their derivations, read only), choose the device (ideal, or
-  a superconducting chip) and the engine (exact, or trajectories with a shots slider), and Run.
+- **Toolbar:** load an example, save the program as an example of your own ("Save…"), open a
+  module of the language's library (the gates a program takes with `use module.gate`, with their
+  derivations, read only), choose the device (ideal, or a superconducting chip) and the engine
+  (exact, or trajectories with a shots slider), and Run.
+- **Saved examples:** listed under "Saved" at the end of the examples menu, each with a Delete
+  button that asks first. Each is a `.qsim` file, named after the example, in the lab's folder in
+  the user's application data (`%APPDATA%\quantum-lab\examples` on Windows,
+  `~/Library/Application Support/quantum-lab/examples` on macOS,
+  `~/.local/share/quantum-lab/examples` elsewhere), so it can also be opened with any editor. The
+  Save window shows the folder. Saving under a name already used asks before replacing it.
 - **Left:** the program editor. A program that does not compile shows its error with line and
   column. "Hide comments" shows the code alone, read only, to see what runs at a glance.
 - **Right:** the circuit, redrawn on every edit, and the last run's outcomes as bars.
@@ -37,11 +44,17 @@ dependencies and only the app brings a window toolkit (`eframe`). It is a defaul
     the gate, with each wire marked by the parameter it fills. Stepping over it shows the state
     before and after the whole gate.
   - Outcomes from trajectories carry their standard error.
+  - **Experiment:** what the program is about, from its lines starting with `##` (comments to the
+    language), in larger text; under it, folded, "How it works", the `#` comment at the top of
+    the program; and after a run, each outcome read as one whole number per bit register.
+    Comments are formatted: `` `code` ``, `**bold**`, `*italic*`, lists (`- `, `1. `), and lines
+    indented by four spaces kept as typed.
 
-- **Shor's algorithm:** load "Shor: factoring 15" and Run. The panel under the outcomes reads
-  each outcome as the counting register, finds the period by continued fractions and the factors
-  by gcd, and says how often one run factors N. For a larger N, set N and a in the panel and
-  press "Write Shor's circuit": the editor gets phase estimation of multiplication by a mod N,
+- **Shor's algorithm:** load "Shor: factoring 15" and Run. The Shor panel appears under the
+  outcomes, for this example and the circuits it writes, until another example is loaded. It
+  reads each outcome as the counting register, finds the period by continued fractions and the
+  factors by gcd, and says how often one run factors N. For a larger N, set N and a in the panel
+  and press "Write Shor's circuit": the editor gets phase estimation of multiplication by a mod N,
   built from adders, for any N below 128 (13 qubits for 21, up to 17), and the run switches to
   the trajectory engine with 50 shots. Run it, and the panel factors N from its outcomes.
 - **Steps:** click a column of the circuit, or use ◀ ▶, to see the register before and after that

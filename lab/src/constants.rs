@@ -320,14 +320,16 @@ pub const BOX_HEIGHT_PX: f32 = 26.0;
 /// **If you change it.** Only the boxes' width changes.
 pub const BOX_PADDING_PX: f32 = 8.0;
 
-/// The space between the experiment's description and its outcomes read as numbers.
+/// The space between the experiment's description and its outcomes read as numbers, and between
+/// the paragraphs of a comment.
 ///
 /// **Why this value.** About half a line of [`FONT_PX`] text: enough to set the table apart from
-/// the description above it without a separator line, which would split one panel into two.
+/// the description above it without a separator line, which would split one panel into two, and
+/// to show where a paragraph ends.
 ///
 /// **Used by.** [`crate::app`] (the Experiment panel).
 ///
-/// **If you change it.** Only that gap changes.
+/// **If you change it.** Only those gaps change.
 pub const SECTION_GAP_PX: f32 = 8.0;
 
 /// The colours bit registers are painted in, as red, green and blue from 0 to 255: the first
@@ -359,6 +361,17 @@ pub const REGISTER_COLORS_RGB: [[u8; 3]; 6] = [
 ///
 /// **If you change it.** Columns widen with it, since they are sized to their labels.
 pub const FONT_PX: f32 = 14.0;
+
+/// The size of a program's description (its `##` lines) at the top of the Experiment panel.
+///
+/// **Why this value.** A step above [`FONT_PX`], so the few lines saying what the experiment is
+/// about stand out from the longer explanation folded under them and from the tables below.
+///
+/// **Used by.** [`crate::app`] (the Experiment panel).
+///
+/// **If you change it.** Only the description's size changes; much larger and a long line wraps
+/// often in a narrow window.
+pub const ABOUT_FONT_PX: f32 = 16.0;
 
 /// The radius of a control dot.
 ///
@@ -593,3 +606,37 @@ pub const SHOR_MAX_WORK_BITS: usize = 7;
 /// **If you change it.** A run's time grows in proportion. The slider still sets any count
 /// afterwards.
 pub const SHOR_RUN_SHOTS: usize = 50;
+
+/// The lab's folder inside the user's application data, where its saved examples are kept
+/// (`crate::saved::default_dir`).
+///
+/// **Why this value.** The binary's own name, so the folder is easy to find and to tell apart
+/// from other applications'.
+///
+/// **Used by.** [`crate::saved::default_dir`].
+///
+/// **If you change it.** Examples saved under the old name are no longer listed; they stay on
+/// disk, in the old folder.
+pub const SAVED_APP_DIR: &str = "quantum-lab";
+
+/// The folder, inside [`SAVED_APP_DIR`], holding the saved examples, one `.qsim` file each.
+///
+/// **Why this value.** It says what is in it, and leaves room beside it for other kinds of
+/// saved work later (device files, say).
+///
+/// **Used by.** [`crate::saved::default_dir`].
+///
+/// **If you change it.** As for [`SAVED_APP_DIR`].
+pub const SAVED_EXAMPLES_DIR: &str = "examples";
+
+/// The most characters a saved example's name may have.
+///
+/// **Why this value.** Long enough for a descriptive name ("Grover with two marked items on the
+/// chip" is 41), short enough to fit the examples menu and to stay far below every system's
+/// limit on a file name (255) and, on Windows, on a whole path (260).
+///
+/// **Used by.** [`crate::saved::check_name`].
+///
+/// **If you change it.** A longer name widens the menu; past about 200 a save can fail on
+/// Windows, where the folder's own path counts towards the 260.
+pub const SAVED_NAME_MAX_CHARS: usize = 60;
