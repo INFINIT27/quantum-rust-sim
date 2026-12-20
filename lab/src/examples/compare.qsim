@@ -1,4 +1,5 @@
-# Comparing numbers: is a less than b, and is it equal, for every a at once.
+## Comparing numbers: is a less than b, and is it equal, for every a at once.
+## a is 0, 1, 2 and 3 at once, b is 2. Ideal: each a a quarter of the time, with its own answers.
 #
 # a is a 2-bit number in the even superposition of 0, 1, 2 and 3 (H on each qubit), and b is 2.
 # The library's arithmetic.less flips lt when a < b, and arithmetic.equal flips eq when a = b,

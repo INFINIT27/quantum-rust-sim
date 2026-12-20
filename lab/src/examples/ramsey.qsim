@@ -1,4 +1,7 @@
-# Ramsey: H, wait, H. Ideal: always 0. On the chip the qubit loses its phase
+## Ramsey: a qubit loses its phase while it waits.
+## Ideal: always 0. On the chip, after 80 µs, 0 only about 0.68 of the time.
+#
+# H, wait, H. Ideal: always 0. On the chip the qubit loses its phase
 # over T2 = 80 µs, so after 80 µs it reads 0 with probability about (1 + 1/e)/2 ≈ 0.68.
 qubit a
 bit m

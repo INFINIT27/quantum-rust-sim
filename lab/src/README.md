@@ -2,7 +2,7 @@
 
 > **Purpose:** The quantum lab's code. The model covers a program compiled as it is typed, the
 > circuit laid out as wires and columns, the device presets, the example programs, and runs on a
-> thread of their own. The window paints it with egui.
+> thread of their own; and the examples saved from the window. The window paints it with egui.
 > **Edit here to:** change the chip's numbers, add an example or a device preset, change the
 > diagram's layout or the window.
 > **Not here:** the simulator and the language, in [`../../src/`](../../src/README.md).
@@ -17,11 +17,13 @@
 | `device.rs` | `DevicePreset`: `Ideal` or `Superconducting`, and the `quantum_sim::Device` and noise model each gives for a number of qubits. Every pair of qubits is linked; only neighbours are coupled. |
 | `diagram.rs` | `Diagram`, `Item`, `Glyph`, `Mark`: a circuit as wires (qubits, then bits) and columns. Each instruction goes in the first column free on every wire its vertical line crosses. A custom gate's call is one item (`Glyph::Custom`), a box across its qubits standing for all its instructions (`Item::instructions`). Also `gate_label`, `angle_label` (fractions of π) and `seconds_label`. |
 | `examples.rs` | `Example`: the example programs, compiled into the binary from `examples/*.qsim`. |
+| `prose.rs` | Comments and messages as formatted text: `spans` (code between backticks, `**bold**`, `*italic*`, with the rules that leave `2*a*b` and `a_k` alone) and `blocks` (wrapped lines joined into paragraphs, list items, and lines indented by four spaces kept as typed). `app.rs` paints them. |
+| `saved.rs` | Examples of one's own: `Shelf`, the folder they are kept in (`default_dir`, in the user's application data), read into a sorted list of `SavedExample`s, with `save`, `load` and `delete`; and `check_name`, which keeps a name to what every system accepts as a file name and away from the built-in examples' names. Two names that differ only in case are one example. |
 | [`examples/`](examples/README.md) | The example programs, each with comments on what to expect. |
 | `shor.rs` | The classical half of Shor's algorithm, derived: `gcd`, `mod_pow`, `convergents` (continued fractions), `period_from_outcome` (a convergent's denominator and a few multiples, reduced by `smallest_exponent_dividing`), `factors_from_period` (`gcd(a^(r/2) ± 1, N)`), `check_inputs`, `readings` of a run's outcomes, and `factorisations`, the distinct splits they found (the answer the panel shows above its table). The quantum half for any `N` below 128: `program` writes Shor's circuit (`use arithmetic.c_mult_mod` from the language's library, then one counting round per bit of `m` from `counting_round`, with the derivation of reading the phase with one counting qubit), with each round's constants from `round_constants` (`a^(2^p) mod N` by squaring) and `mod_inverse` (extended Euclid, derived); `bits`. |
 | `lab.rs` | `Lab` (the program, its compile result, the last good diagram, device, engine, shots, the running job, the last result, the snapshots worked out on their own thread, the selected step), `EngineChoice`, `run_program`, `report`; `registers`, which gathers the bits into registers by name (`sum[k]` worth `2^k`), `numbers`, which reads an outcome as one whole number per register (`sum = 7, seen = 4`), carried by each row; and `register_of_each_bit`, which picks each bit's colour. |
 | `steps.rs` | The state between the diagram's columns: `partial_circuit` (the instructions of the first `k` columns, and why that is the state after `k` steps), `snapshots` (one exact density matrix per boundary), `view` (each qubit's P(1), Bloch vector and purity, derived; the bits; the basis states) and `amplitudes` (a pure state's amplitudes from its density matrix, derived). |
-| `app.rs` | `LabApp`: the toolbar (with the Library menu, which opens a library module in a window of its own, read only), the editor, the diagram painted wire by wire (a clicked column selected and shaded, P(1) notes on the wires), the step panel (before and after the selected column, changes highlighted), the Experiment panel (the program's opening comment, and after a run each outcome read as numbers); each bit register in a colour of its own, on the diagram's bit wires, in the list of bit names, in every outcome and in the numbers, the outcomes as bars, a custom gate as one tall box with its parameters marked; "Hide comments", which shows the program without its comments, read only; and the pure `column_centres`, `column_edges`, `column_at`, `step_description`, `probability_text`, `opening_comment` and `without_comments`. |
+| `app.rs` | `LabApp`: the toolbar (with the Library menu, which opens a library module in a window of its own, read only), the editor, the diagram painted wire by wire (a clicked column selected and shaded, P(1) notes on the wires), the step panel (before and after the selected column, changes highlighted), the Experiment panel (the program's `##` lines, what it is about, in larger text, its opening comment folded under them as "How it works", both formatted by `prose.rs`, and after a run each outcome read as numbers); the examples menu with the saved examples and their Delete buttons, the Save window and the Delete window, each asking before it replaces or removes a file; each bit register in a colour of its own, on the diagram's bit wires, in the list of bit names, in every outcome and in the numbers, the outcomes as bars, a custom gate as one tall box with its parameters marked; "Hide comments", which shows the program without its comments, read only; and the pure `column_centres`, `column_edges`, `column_at`, `step_description`, `probability_text`, `about`, `opening_comment` and `without_comments`. |
 
 ## Constants
 
@@ -38,7 +40,10 @@
 | `MAX_OUTCOME_ROWS` | 16 | Every outcome of four bits; more are counted, never dropped silently. |
 | `STEP_VIEW_MAX_QUBITS` | 8 | A snapshot is `4ⁿ` entries; 8 qubits keep up with typing. |
 | `STEP_BASIS_ROWS` | 8 | Every basis state of three qubits. |
-| `SECTION_GAP_PX` | 8 px | Sets the Experiment panel's table apart from its description. |
+| `SECTION_GAP_PX` | 8 px | Sets the Experiment panel's table apart from its description, and its paragraphs from each other. |
+| `ABOUT_FONT_PX` | 16 px | A step above the body text, so the `##` description stands out in the Experiment panel. |
+| `SAVED_APP_DIR`, `SAVED_EXAMPLES_DIR` | `quantum-lab`, `examples` | The folder saved examples are kept in, inside the user's application data. |
+| `SAVED_NAME_MAX_CHARS` | 60 | Room for a descriptive name, far below every system's limit on a file name. |
 | `REGISTER_COLORS_RGB` | six hues | One colour per bit register, readable on both themes. |
 | `PURITY_TOLERANCE`, `CHANGE_TOLERANCE` | `1e-9` | Far above rounding, far below any real change. |
 | `SHOR_MAX_MULTIPLE` | 4 | Recovers the period when `gcd(s, r) ≤ 4` without turning into a classical search of every exponent. |

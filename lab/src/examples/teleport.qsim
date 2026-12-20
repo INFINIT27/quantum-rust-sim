@@ -1,4 +1,6 @@
-# Teleportation: send the state of `a` to `c` using one shared pair and two bits.
+## Teleportation: move a qubit's state onto another with a shared pair and two bits.
+## Ideal: `out` reads 1 three times in four, as the state sent would.
+#
 # `out` should read 1 with probability sin²(θ/2) = 3/4 for θ = 2π/3.
 qubit a, b, c
 bit m0, m1, out

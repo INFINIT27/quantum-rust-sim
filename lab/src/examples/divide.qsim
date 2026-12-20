@@ -1,4 +1,5 @@
-# Dividing: 6 / 3 and 7 / 3 at once, giving the quotient and the remainder.
+## Dividing: long division in binary, giving a quotient and a remainder.
+## 6 / 3 and 7 / 3 at once. Ideal: quotient 2, remainder 0 or 1, half the time each.
 #
 # r, of 4 qubits, holds the dividend, set to 6 and then made 6 or 7 by H on r[0]. d = 3. q, of 2
 # qubits at 0, receives the quotient, and r is left holding the remainder (the library's

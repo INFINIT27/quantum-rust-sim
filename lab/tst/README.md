@@ -15,7 +15,9 @@ the library (`#[path = "../tst/<module>_tests.rs"]`).
 | `lab_tests.rs` | Rows written first declared bit first, the most likely kept and the rest counted; standard errors on sampled rows; compiling as the text changes, keeping the last good diagram; settings and the shots range; a run on its thread; a noisy sampled run; an engine's refusal returned as a message; the snapshots following the program, and the selection staying on the diagram; a program too large to follow said so; bits gathered into registers by name and read as whole numbers, bit `[k]` worth `2^k` wherever it sits in the record (the adder examples' two outcomes as `sum = 7, seen = 4` and `sum = 0, seen = 5`), and the rows carrying them; every bit of a register given the same colour index, registers in the order declared, even one declared in pieces. |
 | `steps_tests.rs` | A snapshot at every boundary; H moving a qubit from the pole to the equator; Z and S turning the Bloch vector with P(1) unchanged, and the amplitudes' relative phase becoming π and π/2; entangling leaving each qubit mixed and the pair pure; a measurement filling its bit and taking the phase away; teleportation delivering its state before it is read; decay across a wait on the chip; amplitudes recovered from a density matrix; the partial circuit's columns; a custom gate as one step, before and after the whole gate; a stopped job. |
 | `shor_tests.rs` | gcd and modular powers by hand; convergents of `6/8` and `415/93`; each outcome of the example giving `r = 4` (directly, or from `1/2` by a multiple); a multiple of the period reduced to it; an even period splitting N unless `a^(r/2) = −1`, including `5` mod `247 = 13 × 19`; the period coming from the measurement and not a search; unusable inputs explained; the example factoring 15 three times in four; the answer listing each factorisation found once (`3 × 5` for the example, both splits of 105). For Shor's circuit for any N: modular inverses against their definition for every `a < n < 60`; each round's constant `a^(2^p) mod N` against `mod_pow`; one counting qubit read round by round giving exactly the distribution of phase estimation (the sum over `x` of `e^(2πi·x·(φ − m/2ᵗ))`), on the exact engine, for five phases; the program's `2n + 3` qubits, rounds that multiply by 1 left out, and its errors; the program for 15 landing only on its four peaks; and (ignored, about 20 s in a release build) the program for 21 matching the distribution phase estimation predicts for period 6, in how often it factors 21 and how often it lands on a peak. The gates the program imports (the triply controlled phase Grover uses too, the adders, the multiplier) are tested with the language's library, in `../../tst/lang/library_tests.rs`. |
-| `app_tests.rs` | The diagram's column widths, centres and boundaries, and which column a click is in; a column described instruction by instruction, a custom gate by its name and qubits; comments hidden, leaving the code and its paragraphs, and the Shor example without comments compiling to the same circuit; a probability written with and without its standard error; the experiment as the program's opening comment (indents kept, later comments left out), and every example having one. The painting itself needs a window and is checked by running the app. |
+| `prose_tests.rs` | Backticks and stars turned into code, bold and italic, nested too, with nothing read inside code; mathematics (`2*a*b`), names (`a_k`) and marks with no partner left as typed; wrapped lines joined into paragraphs and list items, a number starting an item only after a blank line or another item, and lines indented by four spaces keeping their columns; every example shown with no backtick left and no word lost. |
+| `saved_tests.rs` | Saved examples, each in a folder of its own under the system's temporary folder: saved, listed, loaded and found again by a new shelf on the same folder, with a change made to the file outside the lab loaded as it is now; saving under a name used in another case replacing it, under the new case, with one file left; deleting removing that file only (a file that is not a program left alone); the list sorted without regard to case; names that are not a file name on every system, or are a device's on Windows, or a built-in example's, refused with why; no folder, nothing listed and nothing saved. |
+| `app_tests.rs` | The diagram's column widths, centres and boundaries, and which column a click is in; a column described instruction by instruction, a custom gate by its name and qubits; comments hidden, leaving the code and its paragraphs, and the Shor example without comments compiling to the same circuit; a probability written with and without its standard error; the experiment as the program's opening comment (indents kept, later comments and `##` lines left out); the description as every line of two or more `#`s, in paragraphs, compiling to the same circuit as without it, and every example having both. The painting itself needs a window and is checked by running the app. |
 
 ## Rules
 
@@ -65,6 +67,20 @@ On 2026-12-14, for the logic, comparing, multiplying and dividing examples:
 - **`a` set to 2 instead of 3** in the multiplier: the multiplying test fails. The sampled chip
   test still passes, as its right outcomes then never come up, which is below its bounds too.
 - **`d` set to 2 instead of 3** in the divider: the dividing test fails.
+
+On 2026-12-17, for the description and the saved examples:
+
+- **`about` taking lines of one `#` too:** the description test fails.
+- **`Shelf::save` leaving an example saved under another case in place:** the replace test fails
+  (on Windows the file keeps its old name; elsewhere two files are left).
+- **`check_name` without the Windows device names:** the name test fails.
+
+On 2026-12-19, for the formatted comments:
+
+- **A `*` read as a mark inside a word:** the mathematics test fails (`2*a*b` loses its stars).
+- **Lines indented by four spaces joined like any others:** the paragraphs test fails.
+- **Backticks not read:** the marks, paragraphs and examples tests fail.
+- **A number and a dot starting a list item anywhere:** the paragraphs test fails.
 
 ## Long tests
 

@@ -28,18 +28,20 @@ use eframe::egui;
 use quantum_sim::lang::library;
 
 use crate::constants::{
-    BARRIER_DASH_PX, BARRIER_GAP_PX, BAR_WIDTH_PX, BOX_HEIGHT_PX, BOX_PADDING_PX, BOX_ROUNDING_PX,
-    CHANGE_TOLERANCE, CLASSICAL_HALF_GAP_PX, COLUMN_GAP_PX, COLUMN_MIN_PX, CROSS_HALF_PX,
-    DIAGRAM_MAX_HEIGHT_PX, DOT_RADIUS_PX, EDITOR_ROWS, EDITOR_WIDTH_PX, FONT_PX, LABEL_WIDTH_PX,
-    LIBRARY_WINDOW_HEIGHT_PX, LINE_WIDTH_PX, MAX_SHOTS, REGISTER_COLORS_RGB, RUN_POLL_INTERVAL_S,
-    SECTION_GAP_PX, SELECTION_OPACITY, STEP_BAR_WIDTH_PX, TARGET_RADIUS_PX, WIRE_NOTE_FONT_PX,
-    WIRE_SPACING_PX,
+    ABOUT_FONT_PX, BARRIER_DASH_PX, BARRIER_GAP_PX, BAR_WIDTH_PX, BOX_HEIGHT_PX, BOX_PADDING_PX,
+    BOX_ROUNDING_PX, CHANGE_TOLERANCE, CLASSICAL_HALF_GAP_PX, COLUMN_GAP_PX, COLUMN_MIN_PX,
+    CROSS_HALF_PX, DIAGRAM_MAX_HEIGHT_PX, DOT_RADIUS_PX, EDITOR_ROWS, EDITOR_WIDTH_PX, FONT_PX,
+    LABEL_WIDTH_PX, LIBRARY_WINDOW_HEIGHT_PX, LINE_WIDTH_PX, MAX_SHOTS, REGISTER_COLORS_RGB,
+    RUN_POLL_INTERVAL_S, SECTION_GAP_PX, SELECTION_OPACITY, STEP_BAR_WIDTH_PX, TARGET_RADIUS_PX,
+    WIRE_NOTE_FONT_PX, WIRE_SPACING_PX,
 };
 use crate::constants::{SHOR_DEFAULT_A, SHOR_DEFAULT_N, SHOR_MAX_WORK_BITS, SHOR_RUN_SHOTS};
 use crate::device::DevicePreset;
 use crate::diagram::{angle_label, Diagram, Glyph, Item, Mark};
 use crate::examples::Example;
 use crate::lab::{register_of_each_bit, EngineChoice, Lab, OutcomeRow, Report};
+use crate::prose::{blocks, spans, Block, Span};
+use crate::saved::{check_name, Shelf};
 use crate::shor::{bits, check_inputs, factorisations, program, readings};
 use crate::steps::Snapshot;
 
@@ -140,15 +142,54 @@ pub fn step_description(diagram: &Diagram, column: usize) -> String {
     parts.join(", ")
 }
 
-/// The program's opening comment, which says what it does: the run of `#` lines at its top
+/// The text of a description line: the line without its leading `#`s and the one space after
+/// them, if it is a line of `min_marks` or more `#`s and nothing before them but spaces.
+fn marked(line: &str, min_marks: usize) -> Option<&str> {
+    let trimmed = line.trim_start();
+    let text = trimmed.trim_start_matches('#');
+    let marks = trimmed.len() - text.len();
+    (marks >= min_marks).then(|| text.strip_prefix(' ').unwrap_or(text).trim_end())
+}
+
+/// What the program is about, in a few lines: its lines that start with `##` (or more `#`s),
+/// wherever they are, each without its `#`s and the one space after them. Lines next to each
+/// other make one paragraph; a line of other text between two runs starts a new one. `None` when
+/// the program has no such line.
+///
+/// The language takes any `#` to the end of the line as a comment, so these lines are comments
+/// to it, and a program with them compiles exactly as without them: `##` marks a comment meant
+/// for the reader of the Experiment panel, as `///` marks a Rust comment meant for the reader of
+/// the documentation.
+pub fn about(source: &str) -> Option<String> {
+    let mut lines: Vec<&str> = Vec::new();
+    let mut in_run = false;
+    for line in source.lines() {
+        match marked(line, 2) {
+            Some(text) => {
+                if !in_run && !lines.is_empty() {
+                    lines.push("");
+                }
+                lines.push(text);
+                in_run = true;
+            }
+            None => in_run = false,
+        }
+    }
+    let text = lines.join("\n").trim().to_string();
+    (!text.is_empty()).then_some(text)
+}
+
+/// The program's opening comment, which says how it works: the run of `#` lines at its top
 /// (blank lines before it skipped), each without its `#` and the one space after it, so an
-/// indented formula keeps its indent. `None` when the program does not start with a comment.
+/// indented formula keeps its indent. The [`about`] lines (`##`) are left out, as the Experiment
+/// panel shows them on their own, and they and blank lines around them may come first. `None`
+/// when the program does not start with a comment.
 pub fn opening_comment(source: &str) -> Option<String> {
     let lines: Vec<&str> = source
         .lines()
+        .filter(|line| marked(line, 2).is_none())
         .skip_while(|line| line.trim().is_empty())
-        .map_while(|line| line.trim_start().strip_prefix('#'))
-        .map(|text| text.strip_prefix(' ').unwrap_or(text).trim_end())
+        .map_while(|line| marked(line, 1))
         .collect();
     let text = lines.join("\n").trim().to_string();
     (!text.is_empty()).then_some(text)
@@ -202,10 +243,41 @@ pub struct LabApp {
     pub shor_n: u64,
     /// The base Shor's post-processing assumes the circuit used.
     pub shor_a: u64,
+    /// Whether the Shor panel is drawn: from loading the Shor example until another example is
+    /// loaded, so the panel stays with the circuits it writes and is gone from every other program.
+    shor_shown: bool,
     /// Set when the Shor example is loaded, so its panel opens once.
     shor_reveal: bool,
     /// The library module shown in its own window, read only, if one is open.
     pub library_view: Option<&'static str>,
+    /// The examples saved from the lab.
+    pub shelf: Shelf,
+    /// The saved example last loaded or saved, which the Save window offers as the name.
+    saved_name: Option<String>,
+    /// The Save window, while it is open.
+    save_dialog: Option<SaveDialog>,
+    /// The saved example the Delete window asks about, while it is open.
+    delete_asked: Option<String>,
+    /// A message about the saved examples (one that failed to load, say), shown under the
+    /// toolbar until the next action on them.
+    shelf_notice: Option<String>,
+}
+
+/// The Save window's state: the name being typed, and why the last attempt failed, if it did.
+#[derive(Debug, Default)]
+struct SaveDialog {
+    name: String,
+    error: Option<String>,
+}
+
+/// What the toolbar asks for about the saved examples, done once the toolbar is drawn.
+enum ShelfAction {
+    /// Load the saved example of this name into the editor.
+    Load(String),
+    /// Ask whether to delete the saved example of this name.
+    AskDelete(String),
+    /// Open the Save window.
+    OpenSave,
 }
 
 impl Default for LabApp {
@@ -216,8 +288,14 @@ impl Default for LabApp {
             hide_comments: false,
             shor_n: SHOR_DEFAULT_N,
             shor_a: SHOR_DEFAULT_A,
+            shor_shown: false,
             shor_reveal: false,
             library_view: None,
+            shelf: Shelf::open(),
+            saved_name: None,
+            save_dialog: None,
+            delete_asked: None,
+            shelf_notice: None,
         }
     }
 }
@@ -234,13 +312,24 @@ impl eframe::App for LabApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let lab = &mut self.lab;
         let library_view = &mut self.library_view;
-        let loaded = egui::Panel::top("toolbar")
-            .show(ui, |ui| toolbar(ui, lab, library_view))
+        let (shelf, notice) = (&self.shelf, self.shelf_notice.as_deref());
+        let (loaded, action) = egui::Panel::top("toolbar")
+            .show(ui, |ui| toolbar(ui, lab, library_view, shelf, notice))
             .inner;
         library_window(ui.ctx(), &mut self.library_view);
+        if let Some(example) = loaded {
+            self.shor_shown = example == Example::Shor15;
+            self.saved_name = None;
+            self.shelf_notice = None;
+        }
         if loaded == Some(Example::Shor15) {
             (self.shor_n, self.shor_a, self.shor_reveal) = (SHOR_DEFAULT_N, SHOR_DEFAULT_A, true);
         }
+        self.shelf_action(action);
+        self.save_window(ui.ctx());
+        self.delete_window(ui.ctx());
+        let lab = &mut self.lab;
+        let shor_shown = self.shor_shown;
         let (shor_n, shor_a, shor_reveal) =
             (&mut self.shor_n, &mut self.shor_a, &mut self.shor_reveal);
         let hide_comments = &mut self.hide_comments;
@@ -281,12 +370,14 @@ impl eframe::App for LabApp {
                 experiment(ui, lab);
                 ui.separator();
                 results(ui, lab);
-                ui.separator();
-                let report = match lab.result() {
-                    Some(Ok(report)) => Some(report),
-                    _ => None,
-                };
-                write_shor = shor_panel(ui, report, shor_n, shor_a, shor_reveal);
+                if shor_shown {
+                    ui.separator();
+                    let report = match lab.result() {
+                        Some(Ok(report)) => Some(report),
+                        _ => None,
+                    };
+                    write_shor = shor_panel(ui, report, shor_n, shor_a, shor_reveal);
+                }
             });
             if let Some(step) = select {
                 lab.select_step(step);
@@ -302,14 +393,180 @@ impl eframe::App for LabApp {
     }
 }
 
-/// The row of controls: examples, the library, device, engine, shots, and Run. Returns the example
-/// loaded, if one was; a library module chosen goes into `library_view`.
+/// The saved examples' part of the window: loading one, and the Save and Delete windows. Saving
+/// and deleting each ask first (deleting cannot be undone, and saving over an example replaces
+/// it), so the toolbar only opens their windows.
+impl LabApp {
+    /// Does what the toolbar asked for about the saved examples.
+    fn shelf_action(&mut self, action: Option<ShelfAction>) {
+        match action {
+            None => {}
+            Some(ShelfAction::Load(name)) => match self.shelf.load(&name) {
+                Ok(text) => {
+                    self.lab.set_source(text);
+                    self.shor_shown = false;
+                    self.saved_name = Some(name);
+                    self.shelf_notice = None;
+                }
+                Err(message) => {
+                    // Gone since the menu was read, perhaps: read the folder again.
+                    self.shelf.refresh();
+                    self.shelf_notice = Some(message);
+                }
+            },
+            Some(ShelfAction::AskDelete(name)) => {
+                self.delete_asked = Some(name);
+                self.save_dialog = None;
+            }
+            Some(ShelfAction::OpenSave) => {
+                self.save_dialog = Some(SaveDialog {
+                    name: self.saved_name.clone().unwrap_or_default(),
+                    error: None,
+                });
+                self.delete_asked = None;
+            }
+        }
+    }
+
+    /// The Save window: a name, checked as it is typed ([`check_name`]), and Save, which says
+    /// "Replace" when an example of that name is already saved. The program saved is the editor's
+    /// text, comments and all, as it is when Save is pressed.
+    fn save_window(&mut self, ctx: &egui::Context) {
+        let Some(dialog) = &mut self.save_dialog else {
+            return;
+        };
+        let mut open = true;
+        let mut save = false;
+        let mut cancel = false;
+        // Owned, as the text field below borrows the name to edit it.
+        let checked = check_name(&dialog.name).map(str::to_string);
+        let replaces = checked
+            .as_ref()
+            .ok()
+            .and_then(|name| self.shelf.find(name))
+            .map(|old| old.name.clone());
+        egui::Window::new("Save as an example")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Name");
+                    let field = ui.text_edit_singleline(&mut dialog.name);
+                    if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        save = checked.is_ok();
+                    }
+                });
+                match (&checked, &replaces) {
+                    (Err(problem), _) if !dialog.name.trim().is_empty() => {
+                        ui.colored_label(ui.visuals().warn_fg_color, problem);
+                    }
+                    (Ok(_), Some(old)) => {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            format!("“{old}” is already saved: saving replaces it."),
+                        );
+                    }
+                    _ => {}
+                }
+                ui.weak(
+                    "Saves the program in the editor, comments and all. Lines starting with ## \
+                     describe it in the Experiment panel.",
+                );
+                if let Some(dir) = self.shelf.dir() {
+                    ui.weak(format!("Kept in {}", dir.display()));
+                }
+                if let Some(error) = &dialog.error {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                }
+                ui.horizontal(|ui| {
+                    let label = if replaces.is_some() {
+                        "Replace"
+                    } else {
+                        "Save"
+                    };
+                    if ui
+                        .add_enabled(checked.is_ok(), egui::Button::new(label))
+                        .clicked()
+                    {
+                        save = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if save {
+            match self.shelf.save(&dialog.name, self.lab.source()) {
+                Ok(name) => {
+                    self.saved_name = Some(name);
+                    self.shelf_notice = None;
+                    self.save_dialog = None;
+                }
+                Err(error) => dialog.error = Some(error),
+            }
+        } else if cancel || !open {
+            self.save_dialog = None;
+        }
+    }
+
+    /// The Delete window: asks before removing a saved example's file, which cannot be undone.
+    /// The program in the editor is left as it is, so a deleted example can still be saved again.
+    fn delete_window(&mut self, ctx: &egui::Context) {
+        let Some(name) = self.delete_asked.clone() else {
+            return;
+        };
+        let mut open = true;
+        let mut delete = false;
+        let mut cancel = false;
+        let path = self.shelf.find(&name).map(|example| example.path.clone());
+        egui::Window::new("Delete a saved example")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.label(format!("Delete the saved example “{name}”?"));
+                if let Some(path) = &path {
+                    ui.weak(format!("Its file is removed: {}", path.display()));
+                }
+                ui.weak("This cannot be undone. The program in the editor stays as it is.");
+                ui.horizontal(|ui| {
+                    let button = egui::Button::new(
+                        egui::RichText::new("Delete").color(ui.visuals().error_fg_color),
+                    );
+                    if ui.add(button).clicked() {
+                        delete = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if delete {
+            self.shelf_notice = self.shelf.delete(&name).err();
+            if self.saved_name.as_deref() == Some(name.as_str()) {
+                self.saved_name = None;
+            }
+            self.delete_asked = None;
+        } else if cancel || !open {
+            self.delete_asked = None;
+        }
+    }
+}
+
+/// The row of controls: examples (built in, then saved, each with Delete), Save, the library,
+/// device, engine, shots, and Run, and under them `notice`, if any. Returns the built-in example
+/// loaded, if one was, and what was asked of the saved examples, if anything; a library module
+/// chosen goes into `library_view`.
 fn toolbar(
     ui: &mut egui::Ui,
     lab: &mut Lab,
     library_view: &mut Option<&'static str>,
-) -> Option<Example> {
+    shelf: &Shelf,
+    notice: Option<&str>,
+) -> (Option<Example>, Option<ShelfAction>) {
     let mut chosen = None;
+    let mut action = None;
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt("example")
             .selected_text("Load an example")
@@ -319,9 +576,43 @@ fn toolbar(
                         chosen = Some(example);
                     }
                 }
+                if !shelf.examples().is_empty() {
+                    ui.separator();
+                    ui.weak("Saved");
+                }
+                for saved in shelf.examples() {
+                    ui.horizontal(|ui| {
+                        if ui.selectable_label(false, &saved.name).clicked() {
+                            action = Some(ShelfAction::Load(saved.name.clone()));
+                        }
+                        if ui
+                            .small_button("Delete")
+                            .on_hover_text("Asks first, then removes this example's file.")
+                            .clicked()
+                        {
+                            action = Some(ShelfAction::AskDelete(saved.name.clone()));
+                        }
+                    });
+                }
             })
             .response
             .on_hover_text("Replaces the program in the editor.");
+        let save = ui
+            .add_enabled(shelf.dir().is_some(), egui::Button::new("Save…"))
+            .on_hover_text("Saves the program in the editor as an example of your own.")
+            .on_disabled_hover_text("No folder to save in: the system gives no home folder.");
+        if save.clicked() {
+            action = Some(ShelfAction::OpenSave);
+        }
+        let library_hint = line_job(
+            ui,
+            &spans(
+                "The gates a program can take with `use module.gate`, with their derivations. \
+                 Opens the module read only; the program is left as it is.",
+            ),
+            egui::TextStyle::Body.resolve(ui.style()).size,
+            ui.visuals().text_color(),
+        );
         egui::ComboBox::from_id_salt("library")
             .selected_text("Library")
             .show_ui(ui, |ui| {
@@ -332,10 +623,7 @@ fn toolbar(
                 }
             })
             .response
-            .on_hover_text(
-                "The gates a program can take with `use module.gate`, with their derivations. \
-                 Opens the module read only; the program is left as it is.",
-            );
+            .on_hover_text(library_hint);
         if let Some(example) = chosen {
             lab.set_source(example.source().to_string());
         }
@@ -379,7 +667,10 @@ fn toolbar(
             ui.add(egui::Spinner::new());
         }
     });
-    chosen
+    for message in [notice, shelf.error()].into_iter().flatten() {
+        ui.colored_label(ui.visuals().warn_fg_color, message);
+    }
+    (chosen, action)
 }
 
 /// The program editor and, under it, whether the program compiles. With `hide_comments`, it shows
@@ -413,7 +704,7 @@ fn editor(ui: &mut egui::Ui, lab: &mut Lab, hide_comments: &mut bool) {
     lab.set_source(text);
     match lab.error() {
         Some(error) => {
-            ui.colored_label(ui.visuals().error_fg_color, error.to_string());
+            message(ui, &error.to_string(), ui.visuals().error_fg_color);
             if lab.diagram().is_some() {
                 ui.weak("The circuit shows the last version that compiled.");
             }
@@ -645,9 +936,10 @@ fn library_window(ctx: &egui::Context, view: &mut Option<&'static str>) {
         .open(&mut open)
         .default_size([EDITOR_WIDTH_PX, LIBRARY_WINDOW_HEIGHT_PX])
         .show(ctx, |ui| {
-            ui.weak(format!(
+            let hint = format!(
                 "Take a gate with `use {module}.name`. Read only: this is part of the language."
-            ));
+            );
+            weak_message(ui, &hint);
             egui::ScrollArea::both().show(ui, |ui| {
                 ui.add(egui::Label::new(egui::RichText::new(text).monospace()).extend());
             });
@@ -660,7 +952,8 @@ fn library_window(ctx: &egui::Context, view: &mut Option<&'static str>) {
 /// Shor's algorithm (`crate::shor`): a button that writes the circuit for the chosen `N` and `a`
 /// (returned, for the caller to load), and the classical half on the last run's outcomes, each
 /// outcome read as the counting register, turned into a period by continued fractions and the
-/// period into factors. Collapsed unless the Shor example was just loaded.
+/// period into factors. Drawn only while the Shor example, or a circuit this panel wrote, is in
+/// the editor; open when the Shor example was just loaded.
 fn shor_panel(
     ui: &mut egui::Ui,
     report: Option<&Report>,
@@ -783,18 +1076,40 @@ fn shor_panel(
     write
 }
 
-/// The experiment the program runs: its opening comment (what it does, its inputs, what to
-/// expect), and, after a run, each outcome read as one whole number per bit register.
+/// The experiment the program runs: what it is about (its [`about`] lines, `##`), with its
+/// opening comment (how it works) folded underneath; and, after a run, each outcome read as one
+/// whole number per bit register. A program without `##` lines shows its opening comment instead,
+/// and says how to give it a short description.
 fn experiment(ui: &mut egui::Ui, lab: &Lab) {
     egui::CollapsingHeader::new(egui::RichText::new("Experiment").strong())
         .default_open(true)
         .show(ui, |ui| {
-            match opening_comment(lab.source()) {
-                Some(text) => {
-                    ui.label(text);
+            let source = lab.source();
+            match (about(source), opening_comment(source)) {
+                (Some(summary), details) => {
+                    description(ui, &summary);
+                    if let Some(details) = details {
+                        egui::CollapsingHeader::new("How it works")
+                            .id_salt("experiment_details")
+                            .default_open(false)
+                            .show(ui, |ui| {
+                                formatted(ui, &details);
+                            });
+                    }
                 }
-                None => {
-                    ui.weak("A `#` comment at the top of the program describes it here.");
+                (None, Some(details)) => {
+                    formatted(ui, &details);
+                    weak_message(
+                        ui,
+                        "Lines starting with `##` give a short description here.",
+                    );
+                }
+                (None, None) => {
+                    weak_message(
+                        ui,
+                        "Lines starting with `##` describe the program here; a `#` comment at its \
+                         top explains how it works.",
+                    );
                 }
             }
             let Some(Ok(report)) = lab.result() else {
@@ -845,6 +1160,96 @@ fn plain(ui: &egui::Ui, font: &egui::FontId) -> egui::TextFormat {
     coloured(font, ui.visuals().text_color())
 }
 
+/// `pieces` as text to lay out, in the window's font at `size`: code in the monospace font on a
+/// shaded ground, italics slanted, and bold in the theme's strongest colour, since egui's fonts
+/// have no bold face. Text that already has a colour of its own (an error) keeps it.
+fn line_job(
+    ui: &egui::Ui,
+    pieces: &[Span],
+    size: f32,
+    colour: egui::Color32,
+) -> egui::text::LayoutJob {
+    let visuals = ui.visuals();
+    let mut job = egui::text::LayoutJob::default();
+    for piece in pieces {
+        let family = if piece.code {
+            egui::FontFamily::Monospace
+        } else {
+            egui::FontFamily::Proportional
+        };
+        let strong = piece.bold && colour == visuals.text_color();
+        let colour = if strong {
+            visuals.strong_text_color()
+        } else {
+            colour
+        };
+        let mut format = coloured(&egui::FontId::new(size, family), colour);
+        format.italics = piece.italic;
+        if piece.code {
+            format.background = visuals.code_bg_color;
+        }
+        job.append(&piece.text, 0.0, format);
+    }
+    job
+}
+
+/// A one-paragraph message in `colour`, its marks (backticks, say) shown as what they stand for.
+fn message(ui: &mut egui::Ui, text: &str, colour: egui::Color32) {
+    let size = egui::TextStyle::Body.resolve(ui.style()).size;
+    ui.label(line_job(ui, &spans(text), size, colour));
+}
+
+/// [`message`] in the colour of side remarks.
+fn weak_message(ui: &mut egui::Ui, text: &str) {
+    message(ui, text, ui.visuals().weak_text_color());
+}
+
+/// A program's description ([`about`]), in larger text. Its lines are short and each says one
+/// thing, so each keeps a line of its own.
+fn description(ui: &mut egui::Ui, text: &str) {
+    for line in text.lines() {
+        if line.is_empty() {
+            ui.add_space(SECTION_GAP_PX);
+        } else {
+            let job = line_job(ui, &spans(line), ABOUT_FONT_PX, ui.visuals().text_color());
+            ui.label(job);
+        }
+    }
+}
+
+/// A longer comment, as paragraphs, lists and set-apart lines ([`blocks`]).
+fn formatted(ui: &mut egui::Ui, text: &str) {
+    let size = egui::TextStyle::Body.resolve(ui.style()).size;
+    let colour = ui.visuals().text_color();
+    for (index, block) in blocks(text).iter().enumerate() {
+        // Items stay close together, and to the sentence that introduces them.
+        if index > 0 && !matches!(block, Block::Item { .. }) {
+            ui.add_space(SECTION_GAP_PX);
+        }
+        match block {
+            Block::Paragraph(text) => {
+                ui.label(line_job(ui, text, size, colour));
+            }
+            Block::Item { marker, text } => {
+                ui.horizontal_top(|ui| {
+                    ui.label(marker);
+                    ui.add(egui::Label::new(line_job(ui, text, size, colour)).wrap());
+                });
+            }
+            Block::Verbatim(text) => {
+                egui::Frame::new()
+                    .fill(ui.visuals().code_bg_color)
+                    .inner_margin(BOX_PADDING_PX)
+                    .corner_radius(BOX_ROUNDING_PX)
+                    .show(ui, |ui| {
+                        // Not wrapped: a broken line would lose the columns it is set apart for.
+                        ui.add(egui::Label::new(egui::RichText::new(text).monospace()).extend());
+                    });
+            }
+        }
+    }
+}
+
 /// `texts`, one per bit, each in its register's colour (`owners`, from `register_of_each_bit`),
 /// with `separator` between them.
 fn bits_job(
@@ -876,7 +1281,7 @@ fn results(ui: &mut egui::Ui, lab: &Lab) {
             ui.weak("Press Run.");
         }
         Some(Err(message)) => {
-            ui.colored_label(ui.visuals().error_fg_color, message);
+            self::message(ui, message, ui.visuals().error_fg_color);
         }
         Some(Ok(report)) => report_rows(ui, report),
     }

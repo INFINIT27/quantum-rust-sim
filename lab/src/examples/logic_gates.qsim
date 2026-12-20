@@ -1,4 +1,5 @@
-# Logic gates: a whole truth table in one run.
+## Logic gates: AND, OR and XOR made reversible, on every pair of input bits at once.
+## Ideal: one row of the truth table per run, each row a quarter of the time.
 #
 # AND, OR and XOR of two bits a and b, each written into a qubit of its own that starts at 0
 # (the library's logic module). A classical AND forgets its inputs: from an output 0 you cannot

@@ -1,4 +1,5 @@
-# Multiplying: p <- a·b, for b two numbers at once.
+## Multiplying: p <- a·b by shift-and-add, the school method in binary.
+## a = 3, and b is 2 and 3 at once. Ideal: 6 or 9, half the time each.
 #
 # a = 3 and b = 2 (set), then H on b[0] makes b both 2 and 3. p, of 4 qubits, starts at 0 and
 # receives the product (the library's arithmetic.mul, which adds a·b into p).

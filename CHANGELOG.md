@@ -4,6 +4,42 @@ Day-by-day record of changes to `quantum-sim`, newest first. One `##` heading pe
 (`YYYY-MM-DD`), grouped under `Added` / `Changed` / `Removed` / `Fixed` / `Docs`. Each entry says
 what changed and why.
 
+## 2026-12-19
+
+### Added
+
+- **Comments and messages shown as formatted text in the lab.** The Experiment panel showed a
+  program's comments as typed, backticks included (`` `out` ``), broken where the editor breaks
+  them. Now `` `code` `` is code, `**bold**` is bold and `*italic*` is italic. Lines that follow
+  each other join into paragraphs that fit the panel, lists are lists, and lines indented by four
+  spaces (formulas, truth tables) keep their columns. Error messages and the Library's hints
+  show their backticks as code too. The parser is our own (`lab/src/prose.rs`), with no new
+  dependency. It leaves mathematics alone: `2*a*b` and `a_k` stay as typed.
+
+## 2026-12-17
+
+### Added
+
+- **Saving and deleting examples of one's own in the lab.** "Save…" in the toolbar saves the
+  program in the editor under a name. Saved examples are listed under "Saved" at the end of the
+  examples menu, each with a Delete button. Saving over a name and deleting both ask first. Each
+  is a `.qsim` file in the lab's folder in the user's application data, so it survives closing
+  the lab and opens in any editor (`lab/src/saved.rs`). Names are held to what every system
+  accepts as a file name, and kept apart from the built-in examples' names.
+- **A program's description: lines starting with `##`.** The Experiment panel used to show the
+  whole opening comment, often a long derivation, which made it hard to see what the experiment
+  is. Now it shows the `##` lines first, in larger text: what the program is about and what to
+  expect. The opening comment is folded under them as "How it works". The language reads `##`
+  lines as comments, so nothing compiled changes. Every example, and the circuit the Shor panel
+  writes, now opens with two such lines.
+
+### Changed
+
+- **The lab's Shor panel shows only with Shor's programs.** It was drawn under the outcomes of
+  every program, which made the results of the others harder to read. It now appears when the
+  Shor example is loaded, stays for the circuits it writes, and goes when another example is
+  loaded; the lab starts without it.
+
 ## 2026-12-14
 
 ### Added
