@@ -27,6 +27,7 @@ use std::time::Duration;
 use eframe::egui;
 use quantum_sim::lang::library;
 
+use crate::calculator::{parse, Calculation};
 use crate::constants::{
     ABOUT_FONT_PX, BARRIER_DASH_PX, BARRIER_GAP_PX, BAR_WIDTH_PX, BOX_HEIGHT_PX, BOX_PADDING_PX,
     BOX_ROUNDING_PX, CHANGE_TOLERANCE, CLASSICAL_HALF_GAP_PX, COLUMN_GAP_PX, COLUMN_MIN_PX,
@@ -35,6 +36,7 @@ use crate::constants::{
     RUN_POLL_INTERVAL_S, SECTION_GAP_PX, SELECTION_OPACITY, STEP_BAR_WIDTH_PX, TARGET_RADIUS_PX,
     WIRE_NOTE_FONT_PX, WIRE_SPACING_PX,
 };
+use crate::constants::{CALCULATOR_ANSWER_ROWS, CALCULATOR_SHOTS, SC_TWO_QUBIT_INFIDELITY};
 use crate::constants::{SHOR_DEFAULT_A, SHOR_DEFAULT_N, SHOR_MAX_WORK_BITS, SHOR_RUN_SHOTS};
 use crate::device::DevicePreset;
 use crate::diagram::{angle_label, Diagram, Glyph, Item, Mark};
@@ -261,6 +263,18 @@ pub struct LabApp {
     /// A message about the saved examples (one that failed to load, say), shown under the
     /// toolbar until the next action on them.
     shelf_notice: Option<String>,
+    /// The Calculator window's state.
+    calculator: CalculatorState,
+}
+
+/// The Calculator window: whether it is open, the sum being typed, why it could not be read, and
+/// the last sum computed with the program written for it.
+#[derive(Debug, Default)]
+struct CalculatorState {
+    open: bool,
+    text: String,
+    error: Option<String>,
+    current: Option<(Calculation, String)>,
 }
 
 /// The Save window's state: the name being typed, and why the last attempt failed, if it did.
@@ -296,6 +310,7 @@ impl Default for LabApp {
             save_dialog: None,
             delete_asked: None,
             shelf_notice: None,
+            calculator: CalculatorState::default(),
         }
     }
 }
@@ -313,8 +328,11 @@ impl eframe::App for LabApp {
         let lab = &mut self.lab;
         let library_view = &mut self.library_view;
         let (shelf, notice) = (&self.shelf, self.shelf_notice.as_deref());
+        let calculator_open = &mut self.calculator.open;
         let (loaded, action) = egui::Panel::top("toolbar")
-            .show(ui, |ui| toolbar(ui, lab, library_view, shelf, notice))
+            .show(ui, |ui| {
+                toolbar(ui, lab, library_view, calculator_open, shelf, notice)
+            })
             .inner;
         library_window(ui.ctx(), &mut self.library_view);
         if let Some(example) = loaded {
@@ -328,6 +346,16 @@ impl eframe::App for LabApp {
         self.shelf_action(action);
         self.save_window(ui.ctx());
         self.delete_window(ui.ctx());
+        // The calculator writes its circuit into the editor and runs it at once, on the
+        // trajectory engine: some of its circuits pass the exact engine's 12 qubits.
+        if let Some(program) = calculator_window(ui.ctx(), &mut self.calculator, &self.lab) {
+            self.lab.set_source(program);
+            self.lab.set_engine(EngineChoice::Trajectories);
+            self.lab.set_shots(CALCULATOR_SHOTS);
+            self.lab.run();
+            self.shor_shown = false;
+            self.saved_name = None;
+        }
         let lab = &mut self.lab;
         let shor_shown = self.shor_shown;
         let (shor_n, shor_a, shor_reveal) =
@@ -562,6 +590,7 @@ fn toolbar(
     ui: &mut egui::Ui,
     lab: &mut Lab,
     library_view: &mut Option<&'static str>,
+    calculator_open: &mut bool,
     shelf: &Shelf,
     notice: Option<&str>,
 ) -> (Option<Example>, Option<ShelfAction>) {
@@ -624,6 +653,16 @@ fn toolbar(
             })
             .response
             .on_hover_text(library_hint);
+        if ui
+            .selectable_label(*calculator_open, "Calculator")
+            .on_hover_text(
+                "Type a sum such as 13 × 7; the lab writes a circuit that works it out, runs it, \
+                 and reads the answer back.",
+            )
+            .clicked()
+        {
+            *calculator_open = !*calculator_open;
+        }
         if let Some(example) = chosen {
             lab.set_source(example.source().to_string());
         }
@@ -947,6 +986,151 @@ fn library_window(ctx: &egui::Context, view: &mut Option<&'static str>) {
     if !open {
         *view = None;
     }
+}
+
+/// The Calculator window (`crate::calculator`): a sum typed in, the circuit written for it
+/// (returned, for the caller to load and run), what that circuit costs, and the answer read back
+/// from the run beside the one worked out classically.
+fn calculator_window(
+    ctx: &egui::Context,
+    state: &mut CalculatorState,
+    lab: &Lab,
+) -> Option<String> {
+    let mut write = None;
+    let mut open = state.open;
+    egui::Window::new("Calculator")
+        .open(&mut open)
+        .resizable(false)
+        .default_width(EDITOR_WIDTH_PX)
+        .show(ctx, |ui| {
+            weak_message(
+                ui,
+                "Type a sum such as `13 × 7`, `200 / 9`, `3 − 5` or `5 < 12`. The lab writes a \
+                 circuit for it from the language's library, puts it in the editor, and runs it.",
+            );
+            let compute = ui
+                .horizontal(|ui| {
+                    let field = ui.add(
+                        egui::TextEdit::singleline(&mut state.text)
+                            .hint_text("13 × 7")
+                            .desired_width(EDITOR_WIDTH_PX / 2.0),
+                    );
+                    let entered =
+                        field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let clicked = ui
+                        .add_enabled(!lab.running(), egui::Button::new("Compute"))
+                        .clicked();
+                    (entered || clicked) && !lab.running()
+                })
+                .inner;
+            if compute {
+                match parse(&state.text) {
+                    Ok(calculation) => {
+                        let program = calculation.program();
+                        write = Some(program.clone());
+                        state.current = Some((calculation, program));
+                        state.error = None;
+                    }
+                    Err(why) => state.error = Some(why),
+                }
+            }
+            if let Some(why) = &state.error {
+                message(ui, why, ui.visuals().warn_fg_color);
+            }
+            let Some((calculation, program)) = &state.current else {
+                return;
+            };
+            if lab.source() != program {
+                weak_message(
+                    ui,
+                    "The editor holds another program now; compute again to see this sum.",
+                );
+                return;
+            }
+            ui.add_space(SECTION_GAP_PX);
+            let expected = calculation.expected();
+            ui.label(format!(
+                "Worked out classically: {}",
+                calculation.says(expected)
+            ));
+            if let Ok(cost) = calculation.cost() {
+                let clean = (1.0 - SC_TWO_QUBIT_INFIDELITY).powi(cost.two_qubit_gates as i32);
+                ui.label(format!(
+                    "The circuit: {} qubits, {} instructions, {} of them two-qubit gates.",
+                    cost.qubits, cost.instructions, cost.two_qubit_gates
+                ));
+                weak_message(
+                    ui,
+                    &format!(
+                        "On the chip each two-qubit gate fails {:.0}% of the time, so {clean:.2} \
+                         of runs get through all {} without one failing.",
+                        SC_TWO_QUBIT_INFIDELITY * 100.0,
+                        cost.two_qubit_gates
+                    ),
+                );
+            }
+            ui.add_space(SECTION_GAP_PX);
+            if lab.running() {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new());
+                    ui.weak("Running the circuit…");
+                });
+                return;
+            }
+            let Some(Ok(report)) = lab.result() else {
+                ui.weak("Press Run to work it out.");
+                return;
+            };
+            let answers = calculation.answers(&report.outcomes, &report.bit_names);
+            let Some(&(said, _)) = answers.first() else {
+                ui.weak("Press Run to work it out.");
+                return;
+            };
+            let colour = if said == expected {
+                ui.visuals().strong_text_color()
+            } else {
+                ui.visuals().warn_fg_color
+            };
+            ui.label(
+                egui::RichText::new(format!("The circuit says: {}", calculation.says(said)))
+                    .size(ABOUT_FONT_PX)
+                    .strong()
+                    .color(colour),
+            );
+            let right: f64 = answers
+                .iter()
+                .filter(|(answer, _)| *answer == expected)
+                .map(|(_, p)| p)
+                .sum();
+            ui.label(format!(
+                "The right answer in {:.0}% of the shots ({}).",
+                right * 100.0,
+                report.title
+            ));
+            if answers.len() > 1 {
+                egui::Grid::new("calculator_answers")
+                    .num_columns(2)
+                    .striped(true)
+                    .show(ui, |ui| {
+                        ui.weak("answer read");
+                        ui.weak("share of shots");
+                        ui.end_row();
+                        for (answer, p) in answers.iter().take(CALCULATOR_ANSWER_ROWS) {
+                            ui.monospace(answer.to_string());
+                            ui.monospace(format!("{p:.2}"));
+                            ui.end_row();
+                        }
+                    });
+                if answers.len() > CALCULATOR_ANSWER_ROWS {
+                    ui.weak(format!(
+                        "and {} other answers, less often",
+                        answers.len() - CALCULATOR_ANSWER_ROWS
+                    ));
+                }
+            }
+        });
+    state.open = open;
+    write
 }
 
 /// Shor's algorithm (`crate::shor`): a button that writes the circuit for the chosen `N` and `a`

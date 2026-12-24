@@ -179,5 +179,5 @@ fn the_shor_example_lays_out_without_overlaps() {
         .iter()
         .filter(|i| matches!(i.glyph, Glyph::Custom { .. }))
         .count();
-    assert_eq!(custom, 3);
+    assert_eq!(custom, 4); // set, ×7, ×4 and iqft
 }

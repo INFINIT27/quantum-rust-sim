@@ -93,8 +93,9 @@ fn use_takes_only_the_gates_it_names() {
     assert!(message.contains("`arithmetic` has no gate `qft`"));
     assert!(
         message.contains(
-            "add, c_mult_mod, c_phi_add, c_phi_add_at, cc_add_mod, cc_phi_add, divide, equal, \
-             less, maj, mul, phi_add, phi_sub_at, ripple_add, ripple_sub, set, sub, uma, unmaj"
+            "add, c_mult_mod, c_phi_add, c_phi_add_at, c_phi_sub_at, cc_add_mod, cc_phi_add, \
+             divide, equal, less, maj, mul, phi_add, phi_sub_at, ripple_add, ripple_sub, set, \
+             sub, uma, unmaj, unmul"
         ),
         "{message}"
     );
@@ -653,6 +654,62 @@ fn multiplying_adds_every_product_into_p_and_keeps_it_mod_2_to_the_len_of_p() {
 }
 
 #[test]
+fn unmultiplying_takes_every_product_out_of_p_and_undoes_mul_on_a_superposition() {
+    // a[2], b[2], p[4], exactly: p − a·b mod 16 on every basis state, from p = 0 (where it wraps
+    // below zero: 0 − 3·3 = 7 mod 16) and from p = 13.
+    let mut names = register("a", 2);
+    names.extend(register("b", 2));
+    names.extend(register("p", 4));
+    for a in 0..4u64 {
+        for b in 0..4u64 {
+            for p in [0u64, 13] {
+                let input = a | (b << 2) | (p << 4);
+                let out = maps(
+                    &Exact,
+                    "use arithmetic.unmul",
+                    "qubit a[2], b[2], p[4]",
+                    &strs(&names),
+                    input,
+                    "a.unmul(b, p)",
+                );
+                let expected = (p + 16 - a * b) % 16;
+                assert_eq!(out, a | (b << 2) | (expected << 4), "{p} − {a}·{b}");
+            }
+        }
+    }
+    // On a superposition, with its phases: a and b in the even superposition of all sixteen
+    // pairs, p = 0. mul then unmul must be nothing at all, so H on a and b takes the state back
+    // to |0⟩ for certain. A leftover phase, or a product left in p and entangled with a and b,
+    // would make H spread the state over other outcomes. That is what a test on basis states
+    // cannot see.
+    let all: String = names
+        .iter()
+        .enumerate()
+        .map(|(k, name)| format!("{name} => out[{k}]\n"))
+        .collect();
+    let h = "a[0].h\na[1].h\nb[0].h\nb[1].h\n";
+    for (middle, certain) in [
+        ("a.mul(b, p)\na.unmul(b, p)\n", true),
+        ("a.mul(b, p)\n", false),
+    ] {
+        let program = format!(
+            "use arithmetic.mul, arithmetic.unmul\nqubit a[2], b[2], p[4]\nbit out[8]\n\
+             {h}{middle}{h}{all}"
+        );
+        let o = Exact
+            .outcomes(&Ops::ideal(&compile(&program).unwrap().circuit))
+            .unwrap();
+        let p0 = o.probabilities.get(&0).copied().unwrap_or(0.0);
+        if certain {
+            assert!((p0 - 1.0).abs() < 1e-12, "mul, unmul, H: |0⟩ with p = {p0}");
+        } else {
+            // mul alone leaves a·b in p: the check is not passed by accident.
+            assert!(p0 < 0.5, "mul, H: |0⟩ with p = {p0}");
+        }
+    }
+}
+
+#[test]
 fn dividing_leaves_the_remainder_in_r_and_writes_the_quotient_into_q() {
     // r[4], d[2], q[2], exactly: every divisor d from 1 to 3 and every dividend whose quotient
     // fits in q (r < 4d), the top qubits of r included. r must end as r mod d, q as ⌊r/d⌋, d as
@@ -703,7 +760,7 @@ fn dividing_leaves_the_remainder_in_r_and_writes_the_quotient_into_q() {
 #[test]
 fn comparing_multiplying_and_dividing_cost_what_their_derivations_count() {
     // Two-qubit gates in the compiled circuits, against the counts derived in arithmetic.qsim:
-    // less 14n + 1, equal 28n + 2, mul 3n³ + 9n² − 2n (p of 2n qubits), and divide
+    // less 14n + 1, equal 28n + 2, mul and unmul 3n³ + 9n² − 2n (p of 2n qubits), and divide
     // (n + 1)L(L − 1) + 2nm(L + 3) + n with L = m + n.
     let two_qubit = |program: &str| {
         let compiled = compile(program).unwrap();
@@ -715,7 +772,7 @@ fn comparing_multiplying_and_dividing_cost_what_their_derivations_count() {
             .count()
     };
     for n in 1..=5usize {
-        let uses = "use arithmetic.less, arithmetic.equal, arithmetic.mul";
+        let uses = "use arithmetic.less, arithmetic.equal, arithmetic.mul, arithmetic.unmul";
         let less = two_qubit(&format!(
             "{uses}\nqubit a[{n}], b[{n}], c, t\na.less(b, c, t)"
         ));
@@ -729,6 +786,11 @@ fn comparing_multiplying_and_dividing_cost_what_their_derivations_count() {
         assert_eq!(less, 14 * n + 1, "less, n = {n}");
         assert_eq!(equal, 28 * n + 2, "equal, n = {n}");
         assert_eq!(mul, 3 * n * n * n + 9 * n * n - 2 * n, "mul, n = {n}");
+        let unmul = two_qubit(&format!(
+            "{uses}\nqubit a[{n}], b[{n}], p[{}]\na.unmul(b, p)",
+            2 * n
+        ));
+        assert_eq!(unmul, mul, "unmul, n = {n}");
         for m in 1..=4usize {
             let l = m + n;
             let divide = two_qubit(&format!(
