@@ -4,6 +4,30 @@ Day-by-day record of changes to `quantum-sim`, newest first. One `##` heading pe
 (`YYYY-MM-DD`), grouped under `Added` / `Changed` / `Removed` / `Fixed` / `Docs`. Each entry says
 what changed and why.
 
+## 2026-12-23
+
+### Added
+
+- **`arithmetic.unmul`: undoing a multiplication.** `p ← p − a·b mod 2^len(p)`, so a program
+  that multiplies into a helper register, uses the product (marks it with a phase, say) and must
+  give the helper back at 0 can do so. It is `mul` with every turn negated, through the new
+  `c_phi_sub_at`. The derivation: `mul` is `iqft · D · qft` with `D` a diagonal of phases, its
+  inverse is `iqft · D⁻¹ · qft`, and negating every angle conjugates `D`'s matrix (a CNOT's is
+  real), which for a diagonal of phases is its inverse. Same cost as `mul`; the alternative,
+  multiplying again `2^len(p) − 1` times, costs that many times more. Tested on every pair of
+  2-bit numbers, and on a superposition of all sixteen pairs, where `mul` then `unmul` must leave
+  no trace: the superposition test the multiplier lacked.
+
+### Changed
+
+- **The Shor example uses the library.** `shor15.qsim` had its own copies of the Toffoli, the
+  controlled swap and the inverse Fourier transform. It now imports `controlled.cswap`,
+  `fourier.iqft` and `arithmetic.set`, and keeps only what is particular to 15: multiplying by 7
+  and by 4 mod 15. The counting qubits now control the powers in the opposite order (`c[2]`
+  controls `U`), derived so that the library's `iqft` leaves `m` in `c` with no reversing. Same
+  peaks, 0, 2, 4 and 6. The example's tests of its own Toffoli, swap and transform were removed;
+  the library's tests cover them.
+
 ## 2026-12-19
 
 ### Added

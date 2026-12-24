@@ -640,3 +640,40 @@ pub const SAVED_EXAMPLES_DIR: &str = "examples";
 /// **If you change it.** A longer name widens the menu; past about 200 a save can fail on
 /// Windows, where the folder's own path counts towards the 260.
 pub const SAVED_NAME_MAX_CHARS: usize = 60;
+
+/// The most qubits a sum may take in the calculator.
+///
+/// **Why this value.** Each qubit doubles a trajectory's state and so its time. Measured on
+/// 2026-12-23 in a release build, 100 ideal shots take 1.2 s for `13 × 7` (16 qubits), 9 s for
+/// `200 / 9` (18 qubits) and 17 s for `29 × 23` (20 qubits), and the chip's noise adds operations
+/// on top. 18 qubits keeps a run under about half a minute on the chip, and still takes sums of
+/// 8-bit numbers, products of a 4-bit by a 5-bit number, and an 8-bit number divided by any
+/// smaller one.
+///
+/// **Used by.** [`crate::calculator::parse`].
+///
+/// **If you change it.** Larger sums are allowed, and each qubit more doubles their time.
+pub const CALCULATOR_MAX_QUBITS: usize = 18;
+
+/// The shots the calculator runs.
+///
+/// **Why this value.** On the ideal device one shot would do, since every shot reads the same
+/// answer; on the chip, 100 shots give the share of right answers to within about 0.05 (its
+/// standard error is at most `√(0.25/100)`), enough to tell a circuit that usually works from one
+/// that usually fails.
+///
+/// **Used by.** [`crate::app`] (the Calculator window).
+///
+/// **If you change it.** A run's time grows in proportion; the slider still sets any count
+/// afterwards.
+pub const CALCULATOR_SHOTS: usize = 100;
+
+/// The most answers the Calculator window lists after a run on the chip.
+///
+/// **Why this value.** The right answer and the few wrong ones that noise makes most often fit
+/// without scrolling; the rest are counted, never dropped silently.
+///
+/// **Used by.** [`crate::app`] (the Calculator window).
+///
+/// **If you change it.** Only the length of that list changes.
+pub const CALCULATOR_ANSWER_ROWS: usize = 8;

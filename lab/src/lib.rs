@@ -9,6 +9,8 @@
 //! - [`device`]: the hardware presets, ideal or a superconducting chip.
 //! - [`examples`]: the example programs.
 //! - [`prose`]: comments and messages as formatted text: code, bold, paragraphs, lists.
+//! - [`calculator`]: sums such as `13 × 7` written as circuits from the library, and the answer
+//!   read back from the outcomes.
 //! - [`saved`]: examples of one's own, saved to and deleted from a folder of the user's.
 //! - [`shor`]: the classical half of Shor's algorithm, from outcomes to the period and factors.
 //! - [`steps`]: the state between the circuit's columns, to show what each step did.
@@ -20,6 +22,7 @@
 #![warn(missing_docs)]
 
 pub mod app;
+pub mod calculator;
 pub mod constants;
 pub mod device;
 pub mod diagram;
@@ -31,6 +34,7 @@ pub mod shor;
 pub mod steps;
 
 pub use app::LabApp;
+pub use calculator::{Answer, Calculation, Operation};
 pub use device::DevicePreset;
 pub use diagram::{Diagram, Glyph, Item, Mark};
 pub use examples::Example;

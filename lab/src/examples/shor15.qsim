@@ -16,30 +16,14 @@
 # - The lab's post-processing (below the outcomes) turns each m into r with continued fractions,
 #   then into the factors 3 and 5.
 #
-# The gates are defined first, each from the ones above it; the program itself is at the end.
+# The gates. The controlled swap and the inverse Fourier transform come from the language's
+# library (Library, in the toolbar, shows each with its derivation): cswap is a swap with its
+# middle CNOT made a Toffoli, and the Toffoli is a phase of pi controlled by two qubits, built from
+# x + y - (x xor y) = 2xy. Multiplying by 7 and by 4 mod 15 are derived here, for this N only.
 
-# Toffoli(x, y, t): flip t when x = y = 1. H turns X into Z (HZH = X), so this is H on t, a phase
-# of pi on t's |1> when x = y = 1, then H. That phase is built from three controlled phases of
-# pi/2: from y, then (after x.cnot(y) makes y hold x xor y) of -pi/2, then from x. They add to
-# (pi/2)(y - (x xor y) + x), and y + x - (x xor y) = 2xy, so the total is pi when x = y = 1 and 0
-# otherwise. The second x.cnot(y) puts y back.
-gate toffoli(x, y, t) {
-  t.h
-  y.controlled_phase(t, pi/2)
-  x.cnot(y)
-  y.controlled_phase(t, -pi/2)
-  x.cnot(y)
-  x.controlled_phase(t, pi/2)
-  t.h
-}
-
-# Controlled swap of a and b by c: a swap is three CNOTs, a->b, b->a, a->b. Controlling the middle
-# one is enough, since the outer two then cancel when c = 0.
-gate cswap(c, a, b) {
-  b.cnot(a)
-  c.toffoli(a, b)
-  b.cnot(a)
-}
+use controlled.cswap
+use fourier.iqft
+use arithmetic.set
 
 # Multiplying by 7 mod 15, as bit moves, on y = w0 + 2w1 + 4w2 + 8w3. For a 4-bit y (y < 15),
 # 2y = 16b3 + (y shifted up), and 16 = 1 mod 15, so 2y mod 15 is y rotated: bit k moves to bit
@@ -56,31 +40,19 @@ gate times4_mod15(c, w[]) {
   for k in 0..2 { c.cswap(w[k], w[k + 2]) }
 }
 
-# Inverse quantum Fourier transform on n = len(q) qubits. Write the phase as 0.p1p2...pn in
-# binary, so the peak is m = p1 p2 ... pn read as a binary number. The last qubit, q[n-1], carries
-# only pn, as a phase of pi pn on its |1>, so H on it leaves |pn>. Each qubit before it carries one
-# more bit: q[j] has pi p(j+1) plus pi/2^(k-j) times the bit already found in each later qubit
-# q[k]. Undo those with controlled phases of -pi/2^(k-j), then H leaves |p(j+1)>. So the qubits
-# are decoded from the last to the first: j = n-1-i for i = 0, 1, ..., n-1, and the bits come out
-# reversed, q[n-1] holding pn, the lowest bit of m.
-gate inverse_qft(q[]) {
-  for i in 0..len(q) {
-    for k in len(q) - i..len(q) {
-      q[k].controlled_phase(q[len(q) - 1 - i], -pi/2^(k - len(q) + 1 + i))
-    }
-    q[len(q) - 1 - i].h
-  }
-}
+# Which counting qubit controls which power. Phase estimation leaves the qubit that controls
+# U^(2^i) turned by 2 pi·phi·2^i. The library's iqft reads qubit j as turned by pi·m/2^j =
+# 2 pi·(m/8)·2^(2-j) on 3 qubits, with m = c0 + 2c1 + 4c2. The two match, with m/8 = phi, when
+# qubit j = 2 - i controls U^(2^i): c[2] controls U, c[1] controls U^2, and c[0] would control
+# U^4 = 1, which is nothing. So iqft leaves m in c, bit k in c[k], read as it is.
 
 qubit c[3], w[4]
 bit m[3]
 
-w[0].x                      # work register = 1
+w.set(1)                    # work register = 1
 c.h                         # every x from 0 to 7
-c[0].times7_mod15(w)        # U, controlled by c[0]
+c[2].times7_mod15(w)        # U, controlled by c[2]
 c[1].times4_mod15(w)        # U^2, controlled by c[1]
-                            # U^4 = 1: nothing for c[2]
-c.inverse_qft
-for k in 0..3 {             # reversed bits: m = 4c0 + 2c1 + c2
-  c[2 - k] => m[k]
-}
+                            # U^4 = 1: nothing for c[0]
+c.iqft                      # m = c0 + 2c1 + 4c2
+c => m

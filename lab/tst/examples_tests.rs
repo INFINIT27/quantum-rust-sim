@@ -136,8 +136,10 @@ fn shor_finds_the_period_of_7_mod_15_as_four_even_peaks() {
     assert!(close(o.probabilities.values().sum::<f64>(), 1.0));
 }
 
-/// The gate definitions of `shor15.qsim`: everything before its first declaration. The tests
-/// below run the example's own gates, not copies of them.
+/// The imports and gate definitions of `shor15.qsim`: everything before its first declaration.
+/// The tests below run the example's own gates, not copies of them. The controlled swap and the
+/// inverse Fourier transform it imports are tested with the library, in
+/// `../../tst/lang/library_tests.rs`.
 fn shor_gates() -> &'static str {
     let source = Example::Shor15.source();
     let program = source
@@ -146,15 +148,9 @@ fn shor_gates() -> &'static str {
     &source[..program + 1]
 }
 
-/// Run `body` on `qubits` qubits named `q[0]`… from the basis state `input`, with the gates of
-/// `shor15.qsim` defined, and return the basis state it ends in, checking that it ends in exactly
-/// one.
-fn permutes(qubits: usize, input: u64, body: &str) -> u64 {
-    let names: Vec<String> = (0..qubits).map(|k| format!("q[{k}]")).collect();
-    permutes_on(&format!("qubit q[{qubits}]"), &names, input, body)
-}
-
-/// As [`permutes`], with the qubits declared by `declare` and named `names`, qubit 0 first.
+/// Run `body` on the qubits declared by `declare` and named `names` (qubit 0 first) from the basis
+/// state `input`, with the gates of `shor15.qsim` defined, and return the basis state it ends in,
+/// checking that it ends in exactly one.
 fn permutes_on(declare: &str, names: &[String], input: u64, body: &str) -> u64 {
     let n = names.len();
     let mut source = format!("{}{declare}\nbit m[{n}]\n", shor_gates());
@@ -176,31 +172,6 @@ fn permutes_on(declare: &str, names: &[String], input: u64, body: &str) -> u64 {
         "input {input:b} did not end in one basis state"
     );
     out
-}
-
-#[test]
-fn the_toffoli_built_from_controlled_phases_flips_only_when_both_controls_are_one() {
-    for input in 0..8u64 {
-        let flipped = if input & 0b011 == 0b011 {
-            input ^ 0b100
-        } else {
-            input
-        };
-        assert_eq!(permutes(3, input, "q[0].toffoli(q[1], q[2])"), flipped);
-    }
-}
-
-#[test]
-fn the_controlled_swap_swaps_only_when_its_control_is_one() {
-    for input in 0..8u64 {
-        let (a, b) = ((input >> 1) & 1, (input >> 2) & 1);
-        let swapped = if input & 1 == 1 {
-            (input & 1) | (b << 1) | (a << 2)
-        } else {
-            input
-        };
-        assert_eq!(permutes(3, input, "q[0].cswap(q[1], q[2])"), swapped);
-    }
 }
 
 #[test]
@@ -234,38 +205,15 @@ fn shor_is_drawn_as_its_gates_one_box_per_call() {
         .iter()
         .map(|call| call.name.as_str())
         .collect();
-    assert_eq!(names, ["times7_mod15", "times4_mod15", "inverse_qft"]);
-    // ×7 is three controlled swaps of 9 gates each and four CNOTs; ×4 is two swaps; the inverse
-    // Fourier transform is three H and three controlled phases.
+    assert_eq!(names, ["set", "times7_mod15", "times4_mod15", "iqft"]);
+    // set(1) is one X; ×7 is three controlled swaps of 9 gates each and four CNOTs; ×4 is two
+    // swaps; the inverse Fourier transform is three H and three controlled phases.
     let sizes: Vec<usize> = compiled
         .gate_calls
         .iter()
         .map(|call| call.instructions.len())
         .collect();
-    assert_eq!(sizes, [31, 18, 6]);
-}
-
-#[test]
-fn the_examples_inverse_fourier_transform_decodes_every_phase_ramp_of_every_size() {
-    // `inverse_qft` of `shor15.qsim` takes a register of any size. On n qubits, prepare the
-    // phase ramp of y (qubit j turned by 2π·2ʲ·y/2ⁿ, which is what phase estimation leaves when
-    // the phase is exactly y/2ⁿ) and it must give y, read with the bits reversed.
-    for n in 1..=4u32 {
-        let size = 1u64 << n;
-        for y in 0..size {
-            let ramp: String = (0..n)
-                .map(|j| format!("c[{j}].phase(2pi * {} / {size})\n", (1u64 << j) * y))
-                .collect();
-            let source = format!(
-                "{}qubit c[{n}]\nbit m[{n}]\nc.h\n{ramp}c.inverse_qft\n\
-                 for k in 0..{n} {{ c[{n} - 1 - k] => m[k] }}\n",
-                shor_gates()
-            );
-            let compiled = compile(&source).unwrap();
-            let o = Exact.outcomes(&Program::ideal(&compiled.circuit)).unwrap();
-            assert!(close(o.probability(y), 1.0), "n = {n}, y = {y}");
-        }
-    }
+    assert_eq!(sizes, [1, 31, 18, 6]);
 }
 
 /// The ideal outcomes of both adder examples: `sum` in bits 0–2, `a` in bits 3–5 (and the

@@ -5,7 +5,8 @@
 #   use arithmetic.add, arithmetic.sub, arithmetic.ripple_add, arithmetic.ripple_sub
 #   use arithmetic.maj, arithmetic.uma, arithmetic.unmaj
 #   use arithmetic.less, arithmetic.equal
-#   use arithmetic.phi_sub_at, arithmetic.c_phi_add_at, arithmetic.mul, arithmetic.divide
+#   use arithmetic.phi_sub_at, arithmetic.c_phi_add_at, arithmetic.c_phi_sub_at
+#   use arithmetic.mul, arithmetic.unmul, arithmetic.divide
 #   use arithmetic.phi_add, arithmetic.c_phi_add, arithmetic.cc_phi_add
 #   use arithmetic.cc_add_mod, arithmetic.c_mult_mod
 #
@@ -22,7 +23,7 @@
 # From the adders:
 #
 # - less, equal: comparing, from the carry of an addition (t xor= [a < b], t xor= [a = b]).
-# - mul: p <- p + a·b, shift-and-add in phases.
+# - mul: p <- p + a·b, shift-and-add in phases; unmul, its inverse, p <- p - a·b.
 # - divide: r, q <- r mod d, floor(r/d), long division in phases.
 #
 # Then Shor's arithmetic, built in layers, each gate from the ones above it:
@@ -274,6 +275,18 @@ gate c_phi_add_at(c, a[], b[], i) {
   }
 }
 
+# b <- b - a·2^i when c = 1, with b in its Fourier form: c_phi_add_at with every turn negated,
+# which is its inverse (see unmul, below, for why).
+gate c_phi_sub_at(c, a[], b[], i) {
+  for k in 0..len(a) {
+    for j in k + i..len(b) { a[k].controlled_phase(b[j], -pi/2^(j - k - i)/2) }
+    c.cnot(a[k])
+    for j in k + i..len(b) { a[k].controlled_phase(b[j], pi/2^(j - k - i)/2) }
+    c.cnot(a[k])
+    for j in k + i..len(b) { c.controlled_phase(b[j], -pi/2^(j - k - i)/2) }
+  }
+}
+
 # ---- Multiplying two registers ------------------------------------------------------------------
 #
 # p <- p + a·b mod 2^len(p), with a and b left as they were. The school method in binary: write
@@ -298,6 +311,36 @@ gate c_phi_add_at(c, a[], b[], i) {
 gate mul(a[], b[], p[]) {
   p.qft
   for i in 0..len(a) { a[i].c_phi_add_at(b, p, i) }
+  p.iqft
+}
+
+# ---- Undoing a multiplication -------------------------------------------------------------------
+#
+# p <- p - a·b mod 2^len(p): mul run backwards. A program that multiplied into a helper register
+# p, used the product (to mark it with a phase, say) and must give p back at 0, calls this. A
+# product left in p would stay entangled with a and b and spoil any interference between their
+# values: uncomputation, as in c_mult_mod.
+#
+# Why negating every turn undoes mul. mul is iqft · D · qft, where D is the shift-and-add part.
+# The inverse of a product is the product of the inverses in the opposite order, so
+#
+#     mul^-1 = qft^-1 · D^-1 · iqft^-1 = iqft · D^-1 · qft:
+#
+# the same transforms around D^-1. Now D is diagonal: each controlled phase multiplies a basis
+# state by a phase and changes nothing else, and each CNOT inside c_phi_add_at is undone by its
+# partner before the block ends, so a, b and p's basis states all come out as they went in, each
+# with a phase e^(i·t). Its inverse is the diagonal with e^(-i·t). Negating every angle of the
+# circuit gives exactly that: a phase gate's matrix with -angle is the complex conjugate of the
+# one with +angle, a CNOT's matrix is real, so the whole circuit's matrix becomes the conjugate of
+# D's, and the conjugate of a diagonal of phases is its inverse. So D^-1 is c_phi_sub_at for each
+# i, in any order (diagonal gates commute).
+#
+# The same turns with the opposite sign, and so the same cost as mul: 3n^3 + 9n^2 - 2n two-qubit
+# gates for n-bit numbers. Multiplying again 2^len(p) - 1 times would also give p back
+# (2^len(p)·a·b = 0 mod 2^len(p)), at that many times the cost.
+gate unmul(a[], b[], p[]) {
+  p.qft
+  for i in 0..len(a) { a[i].c_phi_sub_at(b, p, i) }
   p.iqft
 }
 
