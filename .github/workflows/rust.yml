@@ -27,7 +27,8 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v4
+    # v7 runs on Node.js 24; v4 ran on Node.js 20, which GitHub has deprecated.
+    - uses: actions/checkout@v7
 
     # The lab's window toolkit (eframe, through winit) loads X11, Wayland and xkbcommon at run time,
     # and no test opens a window. The headers are installed in case a build script asks for them

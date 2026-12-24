@@ -25,8 +25,8 @@ fn a_sum_is_two_whole_numbers_and_one_sign_with_or_without_spaces() {
     for text in ["13*7", "13 x 7", " 13 X 7 "] {
         assert_eq!(read(text), Ok((13, Operation::Multiply, 7)), "{text}");
     }
-    assert_eq!(read("200/9"), Ok((200, Operation::Divide, 9)));
-    assert_eq!(read("200 ÷ 9"), Ok((200, Operation::Divide, 9)));
+    assert_eq!(read("100/9"), Ok((100, Operation::Divide, 9)));
+    assert_eq!(read("100 ÷ 9"), Ok((100, Operation::Divide, 9)));
     assert_eq!(read("3 - 5"), Ok((3, Operation::Subtract, 5)));
     assert_eq!(read("3 − 5"), Ok((3, Operation::Subtract, 5)));
     assert_eq!(read("3+5"), Ok((3, Operation::Add, 5)));
@@ -41,9 +41,11 @@ fn a_sum_is_two_whole_numbers_and_one_sign_with_or_without_spaces() {
     }
     assert!(why("-3 + 2").contains("whole numbers from 0"));
     assert!(why("7 / 0").contains("Dividing by 0"));
-    // Too large: 255 × 255 needs 8 + 8 + 16 = 32 qubits.
+    // Too large: 255 × 255 needs 8 + 8 + 16 = 32 qubits, and 200 / 9 needs 18.
     let message = why("255 × 255");
     assert!(message.contains("32 qubits"), "{message}");
+    assert!(why("200 / 9").contains("18 qubits"));
+    assert!(parse("255 + 255").is_ok());
 }
 
 #[test]
@@ -55,8 +57,8 @@ fn each_answer_register_is_just_long_enough_that_nothing_wraps() {
     assert_eq!(registers("3 − 5"), [("b", 3), ("s", 4)]);
     // 13·7 < 2⁴·2³.
     assert_eq!(registers("13 × 7"), [("a", 4), ("b", 3), ("p", 7)]);
-    // 200 / 9: a quotient of 8 − 4 + 1 = 5 qubits, so that 9·2⁵ > 200; r of 4 + 5.
-    assert_eq!(registers("200 / 9"), [("r", 9), ("d", 4), ("q", 5)]);
+    // 100 / 9: a quotient of 7 − 4 + 1 = 4 qubits, so that 9·2⁴ > 100; r of 4 + 4.
+    assert_eq!(registers("100 / 9"), [("r", 8), ("d", 4), ("q", 4)]);
     // A divisor with more digits than the dividend: quotient 0, in one qubit.
     assert_eq!(registers("3 / 12"), [("r", 5), ("d", 4), ("q", 1)]);
     assert_eq!(
@@ -77,7 +79,7 @@ fn an_answer_is_written_as_the_sum_would_be_said() {
     };
     assert_eq!(says("13 * 7"), "13 × 7 = 91");
     assert_eq!(says("3 - 5"), "3 − 5 = −2");
-    assert_eq!(says("200 / 9"), "200 / 9 = 22 remainder 2");
+    assert_eq!(says("100 / 9"), "100 / 9 = 11 remainder 1");
     assert_eq!(says("5 < 12"), "5 < 12 is true");
     assert_eq!(says("5 = 12"), "5 = 12 is false");
 }
@@ -116,10 +118,10 @@ fn larger_sums_come_out_right_too() {
         ("13 − 200", Answer::Number(-187)),
         ("13 × 7", Answer::Number(91)),
         (
-            "200 / 9",
+            "100 / 9",
             Answer::Division {
-                quotient: 22,
-                remainder: 2,
+                quotient: 11,
+                remainder: 1,
             },
         ),
         ("100 < 99", Answer::Truth(false)),

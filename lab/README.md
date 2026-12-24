@@ -27,7 +27,7 @@ dependencies and only the app brings a window toolkit (`eframe`). It is a defaul
 
 - **Toolbar:** load an example, save the program as an example of your own ("Save…"), open a
   module of the language's library (the gates a program takes with `use module.gate`, with their
-  derivations, read only), choose the device (ideal, or a superconducting chip) and the engine
+  derivations, read only), open the Calculator, choose the device (ideal, or a superconducting chip) and the engine
   (exact, or trajectories with a shots slider), and Run.
 - **Saved examples:** listed under "Saved" at the end of the examples menu, each with a Delete
   button that asks first. Each is a `.qsim` file, named after the example, in the lab's folder in
@@ -50,6 +50,15 @@ dependencies and only the app brings a window toolkit (`eframe`). It is a defaul
     Comments are formatted: `` `code` ``, `**bold**`, `*italic*`, lists (`- `, `1. `), and lines
     indented by four spaces kept as typed.
 
+- **Calculator:** type a sum such as `13 × 7`, `100 / 9`, `3 − 5` or `5 < 12` and press Enter.
+  The lab writes a circuit for it from the library's `set`, `add`, `sub`, `mul`, `divide`, `less`
+  and `equal`, each register just long enough that nothing wraps, puts it in the editor, and runs
+  it on the trajectory engine. The window shows the answer worked out classically, what the
+  circuit costs (qubits, instructions, two-qubit gates, and the share of runs on the chip that
+  get through every two-qubit gate), and the answer read back from the run, with how often it
+  came up. On the ideal device every shot gives the right answer; on the chip, most circuits
+  beyond a few dozen two-qubit gates rarely do. Up to 17 qubits, so that a run on the chip takes
+  under a minute.
 - **Shor's algorithm:** load "Shor: factoring 15" and Run. The Shor panel appears under the
   outcomes, for this example and the circuits it writes, until another example is loaded. It
   reads each outcome as the counting register, finds the period by continued fractions and the

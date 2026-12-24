@@ -1005,7 +1005,7 @@ fn calculator_window(
         .show(ctx, |ui| {
             weak_message(
                 ui,
-                "Type a sum such as `13 × 7`, `200 / 9`, `3 − 5` or `5 < 12`. The lab writes a \
+                "Type a sum such as `13 × 7`, `100 / 9`, `3 − 5` or `5 < 12`. The lab writes a \
                  circuit for it from the language's library, puts it in the editor, and runs it.",
             );
             let compute = ui
@@ -1101,7 +1101,9 @@ fn calculator_window(
                 .iter()
                 .filter(|(answer, _)| *answer == expected)
                 .map(|(_, p)| p)
-                .sum();
+                .sum::<f64>()
+                // An empty sum is −0, which would print as "−0%".
+                + 0.0;
             ui.label(format!(
                 "The right answer in {:.0}% of the shots ({}).",
                 right * 100.0,

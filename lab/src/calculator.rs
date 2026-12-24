@@ -157,7 +157,7 @@ pub fn bits(x: u64) -> usize {
 const HOW_TO_WRITE: &str =
     "Write two whole numbers with one of + − × / < > = between them, such as `13 × 7`.";
 
-/// Read a sum such as `13 × 7`, `200/9` or `3 < 5`, and check that its circuit is small enough
+/// Read a sum such as `13 × 7`, `100/9` or `3 < 5`, and check that its circuit is small enough
 /// to simulate.
 pub fn parse(text: &str) -> Result<Calculation, String> {
     let text = text.trim();

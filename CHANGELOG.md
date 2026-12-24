@@ -8,6 +8,19 @@ what changed and why.
 
 ### Added
 
+- **A calculator in the lab.** "Calculator" in the toolbar opens a window: type a sum such as
+  `13 × 7`, `100 / 9`, `3 − 5` or `5 < 12`, and the lab writes a circuit for it from the library
+  (`set`, `add`, `sub`, `mul`, `divide`, `less`, `equal`), puts it in the editor, runs it, and
+  reads the answer back from the measured bits (`lab/src/calculator.rs`). Each register is just
+  long enough that nothing wraps, derived for each operation (a quotient of
+  `bits(a) − bits(b) + 1` qubits, say), and a difference is read with its sign (two's
+  complement). The window shows the answer worked out classically, the circuit's qubits,
+  instructions and two-qubit gates, and how often the circuit gave the right answer. On the
+  ideal device, always, since plain numbers make every gate take one basis state to another; on
+  the chip, `2 + 3` is right 0.74 of the time and `13 × 7` (228 two-qubit gates) about never. Up
+  to 17 qubits: on the chip, 100 shots of `100 / 9` (16 qubits) take 41 s, and of `200 / 9` (18)
+  220 s.
+
 - **`arithmetic.unmul`: undoing a multiplication.** `p ← p − a·b mod 2^len(p)`, so a program
   that multiplies into a helper register, uses the product (marks it with a phase, say) and must
   give the helper back at 0 can do so. It is `mul` with every turn negated, through the new
@@ -20,6 +33,9 @@ what changed and why.
 
 ### Changed
 
+- **CI checks out the code with `actions/checkout@v7`**, which runs on Node.js 24, instead of
+  `@v4`, which ran on Node.js 20: GitHub has deprecated Node.js 20 for actions and was forcing
+  `@v4` onto Node.js 24 with a warning on every run.
 - **The Shor example uses the library.** `shor15.qsim` had its own copies of the Toffoli, the
   controlled swap and the inverse Fourier transform. It now imports `controlled.cswap`,
   `fourier.iqft` and `arithmetic.set`, and keeps only what is particular to 15: multiplying by 7

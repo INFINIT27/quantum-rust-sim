@@ -643,17 +643,18 @@ pub const SAVED_NAME_MAX_CHARS: usize = 60;
 
 /// The most qubits a sum may take in the calculator.
 ///
-/// **Why this value.** Each qubit doubles a trajectory's state and so its time. Measured on
-/// 2026-12-23 in a release build, 100 ideal shots take 1.2 s for `13 × 7` (16 qubits), 9 s for
-/// `200 / 9` (18 qubits) and 17 s for `29 × 23` (20 qubits), and the chip's noise adds operations
-/// on top. 18 qubits keeps a run under about half a minute on the chip, and still takes sums of
-/// 8-bit numbers, products of a 4-bit by a 5-bit number, and an 8-bit number divided by any
-/// smaller one.
+/// **Why this value.** Each qubit doubles a trajectory's state and so its time, and the chip's
+/// noise adds operations to every gate. Measured on 2026-12-23 in a release build, 100 shots on
+/// the chip take 4 s for `100 + 27` (15 qubits), 15 s for `200 + 99` (17), 22 s for `13 × 13`
+/// (16), 41 s for `100 / 9` (16), and 220 s for `200 / 9` (18); on the ideal device about ten
+/// times less. Only adding or subtracting needs an odd number of qubits, so 17 lets in sums of two
+/// 8-bit numbers while keeping every product and quotient at 16 or fewer, under a minute on the
+/// chip: products of two 4-bit numbers, and quotients of a 7-bit number.
 ///
 /// **Used by.** [`crate::calculator::parse`].
 ///
 /// **If you change it.** Larger sums are allowed, and each qubit more doubles their time.
-pub const CALCULATOR_MAX_QUBITS: usize = 18;
+pub const CALCULATOR_MAX_QUBITS: usize = 17;
 
 /// The shots the calculator runs.
 ///
