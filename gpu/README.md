@@ -29,25 +29,40 @@ let outcomes = gpu.outcomes(&program)?;
 
 ## How fast
 
-`measure_gpu_speed`, release build, NVIDIA GeForce RTX 4070 SUPER, on 2026-12-11; the library's
-speed circuit (`../README.md`, How fast), one trajectory at a time.
+`measure_gpu_speed`, release build, NVIDIA GeForce RTX 4070 SUPER, on 2026-12-26; the library's
+speed circuit (`../README.md`, How fast), one trajectory at a time, 200 shots below 20 qubits and
+4 from there, each size run on its own. The CPU column was measured on 2026-12-11, except 12
+qubits (2026-12-26).
 
 | Qubits | Operations | GPU | CPU (16 threads) |
 | --- | --- | --- | --- |
-| 16 | 110 | 11 ms | 4 ms |
-| 20 | 138 | 14 ms | 36 ms |
+| 12 | 82 | 0.88 ms | under 0.5 ms |
+| 16 | 110 | 1.5 ms | 4 ms |
+| 20 | 138 | 9.0 ms | 36 ms |
 | 24 | 166 | 124 ms | 1.35 s |
-| 26 | 180 | 0.57 s | 8.0 s |
-| 27 | 187 | 1.07 s | 17.4 s |
+| 26 | 180 | 0.53 s | 8.0 s |
+| 27 | 187 | 1.09 s | 17.4 s |
+| 28 | 194 | 2.27 s (2 chunks) | 39 s |
+| 29 | 201 | 4.7 s (4 chunks) | |
+| 30 | 208 | 9.8 s (8 chunks) | |
 
-Small states are faster on the CPU: each sum ends with a read back, which costs a fraction of a
-millisecond whatever the state's size. From about 20 qubits the GPU's memory bandwidth wins.
+Below about 20 qubits a trajectory's time is not its arithmetic but its trips between CPU and GPU:
+a submission costs some tens of microseconds and a wait for a result about a hundred and fifty,
+whatever the state's size. Until 2026-12-26 every measurement and noise step waited for its sum,
+and a trajectory at 16 qubits took 10 ms (200 shots), slower than the CPU. Now the GPU makes those
+choices itself and the CPU waits once per trajectory (`src/kernels.rs`, "Waiting only where the
+CPU must know"), and a sum runs on only as many workgroups as its terms need. The GPU now wins
+from about 14 qubits on this circuit; from about 20, its memory bandwidth sets the pace.
 
 ## Limits
 
-- **27 qubits on this GPU.** A state is one storage buffer of `2ⁿ` amplitudes of 8 bytes, and
-  this GPU binds at most just under 2 GiB, which 28 qubits (exactly 2 GiB) exceeds. More needs the
-  state split over several buffers, not built yet. `Gpu::max_qubits` says what the GPU in use allows.
+- **30 qubits, the library's limit for a state vector.** One binding holds at most just under
+  2 GiB on this GPU, `2²⁷` amplitudes, so a larger state is cut into chunks of that size, one
+  buffer each (`src/kernels.rs` derives how a gate reaches across them). 30 qubits is 8 GiB of the
+  card's 12 GB. A GPU without the memory refuses the state when it is made, as `TooManyQubits`
+  with one qubit fewer as its limit. `Gpu::max_chunk_qubits` says what one buffer holds.
+- **A condition waits for the GPU.** A `when` must read the record, so it costs a wait (about
+  150 µs); a program with feedback in every round pays it every round.
 - **`f32`.** WGSL has no 64-bit floats. Probabilities are right to about `10⁻⁶`, far below any
   run's statistical error; `src/kernels.rs` derives why rounding does not build up.
 - **No averaged density matrix:** `run` gives counts and expectations, not the CPU engine's

@@ -13,6 +13,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Quantum lab",
         options,
-        Box::new(|_| Ok(Box::new(LabApp::default()))),
+        Box::new(|_| Ok(Box::new(LabApp::new()))),
     )
 }

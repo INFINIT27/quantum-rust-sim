@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use quantum_sim::{
     Channel, Circuit, Condition, Device, Exact, Gate, GateKind, GateSpec, Instruction, Link,
-    NoiseModel, QubitSpec, ReadoutError, Relaxation, Trajectories,
+    NoiseModel, Pauli, QubitSpec, ReadoutError, Relaxation, Trajectories,
 };
 
 use super::*;
@@ -179,6 +179,66 @@ fn the_engine_refuses_what_it_cannot_run() {
     assert!(run.expectations[0].standard_error.is_nan());
 }
 
+#[test]
+#[ignore = "needs a GPU: cargo test -p quantum-gpu -- --ignored"]
+fn a_state_cut_into_chunks_makes_the_same_run() {
+    // Teleportation's three qubits in chunks of one qubit: qubits 1 and 2 are global, so every
+    // gate and measurement between them reaches across chunks. The run is the same physics, so it
+    // makes the same draws and counts as the CPU engine and the GPU engine in one chunk, and
+    // the same expectations up to f32 rounding.
+    let shots = 500;
+    let p = teleportation(true);
+    let mut split = engine(shots, 3);
+    split.chunk_qubits = Some(1);
+    let cpu = Trajectories { shots, seed: 3 }.run(&p, &[], false).unwrap();
+    assert_eq!(split.run(&p, &[]).unwrap().counts, cpu.counts);
+    let p = teleportation(false);
+    let observables = [
+        PauliProduct::z(2),
+        PauliProduct::new(&[(2, Pauli::X)]).unwrap(),
+        PauliProduct::new(&[(1, Pauli::Z), (2, Pauli::Y)]).unwrap(),
+    ];
+    let whole = engine(shots, 3).run(&p, &observables).unwrap();
+    let cut = split.run(&p, &observables).unwrap();
+    assert_eq!(cut.counts, whole.counts);
+    for ((a, b), o) in cut
+        .expectations
+        .iter()
+        .zip(&whole.expectations)
+        .zip(&observables)
+    {
+        assert!(
+            (a.value - b.value).abs() < F32_TOLERANCE,
+            "{o:?}: {} in chunks, {} whole",
+            a.value,
+            b.value
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU: cargo test -p quantum-gpu -- --ignored"]
+fn a_run_waits_for_the_gpu_only_where_the_cpu_must_know() {
+    // Every measurement and relaxation step is decided on the GPU, so a program without
+    // conditions waits once per shot, for its outcome. Teleportation's corrections are
+    // conditioned on two bits measured just before: one more wait per shot, read once for both.
+    let shots = 50;
+    let gpu = engine(shots, 5);
+    let mut c = Circuit::new(3, 3);
+    c.h(0).unwrap().cnot(0, 1).unwrap().cnot(1, 2).unwrap();
+    c.measure_all().unwrap();
+    let ghz = NoiseModel::for_device(noisy_device())
+        .unwrap()
+        .compile(&c)
+        .unwrap();
+    let before = gpu.gpu().waits();
+    gpu.outcomes(&ghz).unwrap();
+    assert_eq!(gpu.gpu().waits() - before, shots);
+    let before = gpu.gpu().waits();
+    gpu.outcomes(&teleportation(true)).unwrap();
+    assert_eq!(gpu.gpu().waits() - before, 2 * shots);
+}
+
 /// The time per trajectory on this machine's GPU, on the library's speed circuit (`README.md`,
 /// How fast). `QSIM_SIZES` (comma-separated) picks the sizes.
 ///
@@ -189,9 +249,12 @@ fn measure_gpu_speed() {
     let sizes: Vec<usize> = std::env::var("QSIM_SIZES")
         .map(|s| s.split(',').map(|x| x.trim().parse().unwrap()).collect())
         .unwrap_or_else(|_| vec![16, 20, 24, 27]);
-    let gpu = engine(4, 1);
+    let mut gpu = engine(4, 1);
     println!("{}", gpu.gpu().name());
     for n in sizes {
+        // Small states take a millisecond or so: enough shots that the first, which pays for
+        // setting up, does not count.
+        gpu.shots = if n < 20 { 200 } else { 4 };
         // A layer of H, a chain of CNOTs and a layer of RY, each gate followed by noise.
         let mut model = NoiseModel::none();
         model
@@ -222,9 +285,9 @@ fn measure_gpu_speed() {
         let start = Instant::now();
         gpu.outcomes(&p).unwrap();
         println!(
-            "{n} qubits: {} operations, {:.3} s per trajectory",
+            "{n} qubits: {} operations, {:.2} ms per trajectory",
             p.ops.len(),
-            start.elapsed().as_secs_f64() / gpu.shots as f64
+            1e3 * start.elapsed().as_secs_f64() / gpu.shots as f64
         );
     }
 }

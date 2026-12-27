@@ -4,6 +4,59 @@ Day-by-day record of changes to `quantum-sim`, newest first. One `##` heading pe
 (`YYYY-MM-DD`), grouped under `Added` / `Changed` / `Removed` / `Fixed` / `Docs`. Each entry says
 what changed and why.
 
+## 2026-12-26
+
+### Added
+
+- **The GPU engine holds up to 30 qubits.** One binding on the RTX 4070 SUPER holds at most just
+  under 2 GiB (`2²⁷` amplitudes), so 28 qubits did not fit. A larger state is now cut into chunks
+  of that size, one buffer each (`gpu/src/kernels.rs`). A qubit below the chunk size is a place
+  within a chunk (local); one above picks the chunk (global). A gate's pairs or quadruples are
+  the same as before, only spread over up to four chunks bound side by side, so one kernel covers
+  every case. A Pauli product's flips and signs split the same way, the signs of the chunk number
+  folded into the dispatch's power of `i`. 30 qubits (8 GiB, the library's limit) runs at 11 s
+  per trajectory on the speed circuit. `GpuTrajectories::chunk_qubits` cuts a state into smaller
+  chunks, for tests that compare the two cuts.
+- **A parameter slot per dispatch** (`PARAM_SLOTS`): every dispatch reads its parameters at its
+  own dynamic offset, so a gate on every chunk, or a sum over them, is one submission to the GPU.
+
+- **The GPU engine in the lab.** A third engine, "Trajectories on the GPU", offered once a GPU is
+  found: the lab looks for one on a thread of its own when it opens (finding it and compiling its
+  kernels takes a moment), and keeps the engine for every run after. It makes the CPU engine's
+  draws, so the same counts: a 22-qubit GHZ state, 2000 shots, in 27 s against 282 s on the CPU.
+
+- **The GPU engine waits for the card once per trajectory.** Counting showed where a small run's
+  time went: at 16 qubits, 32 waits of about 150 µs for sums and 110 submissions of about 28 µs,
+  not the arithmetic. The draws a run takes do not depend on the state, only the choices they
+  steer, so the CPU now passes each draw to the GPU, and a new kernel, `decide`, adds up the sum
+  and makes the measurement's or noise step's choice there, keeping the record of classical bits
+  on the card. Work is recorded and sent only when the CPU needs an answer: before a condition, and
+  at the end of a run. A sum also runs on only as many workgroups as its terms need. A trajectory
+  of the speed circuit at 16 qubits went from 10 ms to 1.5 ms (the CPU takes 4 ms), at 12 from
+  7 ms to 0.9 ms; from 24 qubits up nothing changed beyond a few percent. The GPU still makes the
+  CPU engine's draws. `Gpu::waits` counts the waits, for tests.
+
+### Fixed
+
+- **A large GPU state now gives its memory back at once.** wgpu frees a dropped buffer only once
+  the GPU is done and the device is polled, so a 30-qubit state made right after a 29-qubit one
+  found the old 4 GiB still held. A state now destroys its buffers when dropped, and a new one
+  waits for that before allocating. A GPU without the memory refuses a state as `TooManyQubits`.
+
+### Changed
+
+- **The GPU kernels have fixed sizes** (`apply_one`, `apply_two`, and a sum for one or two qubits),
+  and a sum copies its partial sums out in the same submission. Measured the same day, the engine
+  is as fast as before at 24 and 27 qubits (131 ms against 130, 1.13 s against 1.09) and faster at
+  16 (11 ms against 21).
+
+### Docs
+
+- **The GPU tests include the lab's** (`CONTRIBUTING.md`, section 2): the command for the tests
+  that need a GPU is now `cargo test --release -p quantum-gpu -p quantum-run -p quantum-lab --
+  --ignored`, run whenever `gpu/`, `cli/` or `lab/` changes, since the lab runs on the GPU engine
+  and has GPU tests of its own. It also runs the lab's two long tests (about a minute together).
+
 ## 2026-12-23
 
 ### Added

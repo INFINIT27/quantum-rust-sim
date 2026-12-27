@@ -12,10 +12,10 @@
 | File | Job |
 | --- | --- |
 | `lib.rs` | Declares the modules and exports `GpuTrajectories`, `GpuRun`, `Gpu`, `GpuState`, `GpuError`. |
-| `constants.rs` | `APPLY_WORKGROUP_SIZE`, `REDUCE_WORKGROUP_SIZE`, `REDUCE_WORKGROUPS`: how work is cut between threads. |
-| `kernels.wgsl` | The compute shaders: `apply_one`, `apply_two`, `reduce` (a local state or a Pauli expectation). |
-| `kernels.rs` | Opening the GPU, the state buffer, dispatching each kernel and reading sums back. Derives the indexing, the reproducible sums and the precision. |
-| `engine.rs` | `GpuTrajectories`: the CPU trajectory engine's algorithm and random draws, with every pass over the state on the GPU, renormalising at each measurement and noise step. |
+| `constants.rs` | `APPLY_WORKGROUP_SIZE`, `REDUCE_WORKGROUP_SIZE`, `REDUCE_WORKGROUPS`: how work is cut between threads; `PARAM_SLOTS`: dispatches per submission. |
+| `kernels.wgsl` | The compute shaders: `apply_one`, `apply_two` (a matrix given, or the one `decide` chose), `reduce` (a local state or a Pauli expectation), each reading the up to four chunks a dispatch binds; and `decide`, which adds up a sum's partial sums and makes a measurement's or noise step's choice from its draw, recording the outcome. |
+| `kernels.rs` | Opening the GPU, the state in chunks, recording dispatches and sending them only when the CPU needs an answer, each with its own parameter slot. Derives the indexing, how a gate reaches across chunks (local and global qubits), why the CPU waits only where it must know, the reproducible sums and the precision. `Gpu::waits` counts the waits. |
+| `engine.rs` | `GpuTrajectories`: the CPU trajectory engine's algorithm and random draws, with every pass over the state and every choice made from a sum on the GPU, renormalising at each measurement and noise step; it reads the record only before a condition and at the end of a run. |
 
 ## Constants
 
@@ -26,10 +26,12 @@ amplitude, the size of `Params`) are marked `ALGORITHM CONSTANT` where they are 
 
 ## Rules
 
-- Every pass over the state is a kernel; the CPU reads back only sums of a few numbers, never the
-  state, during a run.
-- Sums are cut the same way whatever the state's size and finished in `f64` on the CPU, in order,
-  so a run depends only on its seed.
+- Every pass over the state is a kernel, and so is every choice made from a sum; during a run the
+  CPU reads back only the record, and only where a condition or the end of a run needs it.
+- A sum is cut the same way whenever it covers the same number of terms, and finished in a fixed
+  order (in `f64` on the CPU, or in `f32` by `decide`), so a run depends only on its seed.
+- A state larger than one binding is cut into chunks, and every kernel works on any cut: a state
+  in many chunks must give what it gives in one, which `../tst/` checks for every chunk size.
 - A run takes its random draws in the CPU engine's order, so both engines make the same choices
   from the same seed.
 
