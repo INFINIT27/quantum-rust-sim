@@ -62,6 +62,17 @@ pub enum Error {
     NoGateDuration(&'static str),
     /// A two-qubit gate on qubits the device does not connect.
     NotConnected(usize, usize),
+    /// A gate the device's native gates cannot make, named.
+    CannotSynthesize(&'static str),
+    /// An instruction with no unitary (a measurement, reset, wait or condition), named, where only
+    /// gates are allowed.
+    NotAGate(&'static str),
+    /// No frequency plan for a chip avoids every collision with every `ZZ` within budget.
+    NoFrequencyPlan {
+        /// The smallest largest `ZZ`, in hertz, of a plan with no collision; infinite if every
+        /// plan has one.
+        smallest_zz_hz: f64,
+    },
     /// More qubits than an engine can hold.
     TooManyQubits {
         /// How many were asked for.
@@ -138,6 +149,26 @@ impl fmt::Display for Error {
                 write!(f, "the device gives no duration for the `{gate}` gate")
             }
             Error::NotConnected(a, b) => write!(f, "qubits {a} and {b} are not connected"),
+            Error::CannotSynthesize(gate) => {
+                write!(f, "the device's native gates cannot make the `{gate}` gate")
+            }
+            Error::NotAGate(name) => {
+                write!(
+                    f,
+                    "a `{name}` has no unitary; only a circuit of gates has one"
+                )
+            }
+            Error::NoFrequencyPlan { smallest_zz_hz } => {
+                if smallest_zz_hz.is_finite() {
+                    write!(
+                        f,
+                        "no frequency plan keeps every ZZ shift within budget; the best has {} kHz",
+                        smallest_zz_hz / 1e3
+                    )
+                } else {
+                    write!(f, "no frequency plan in the band avoids every collision")
+                }
+            }
             Error::TooManyQubits { requested, limit } => {
                 write!(
                     f,

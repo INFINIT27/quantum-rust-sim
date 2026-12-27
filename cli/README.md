@@ -35,6 +35,54 @@ Z(c)         -0.4449 ± 0.0063
 `--engine` it is exact. Errors name their file, line and column (`teleport.qsim:3:7: …`), and
 the command then exits with status 1.
 
+## Fitting a program to a chip: `--transpile`
+
+A device that runs only its native gates, between neighbours only, refuses most programs as they
+are written. `--transpile` fits the program first ([`../src/transpile/`](../src/transpile/README.md)):
+it places the program's qubits, adds swaps where two qubits that must interact are not neighbours,
+rewrites every gate in the device's natives, and fuses what that leaves. The run then prints
+where each qubit went and what it cost. An observable on a program qubit is read on the physical
+qubit holding it at the end.
+
+```bash
+cargo run --release -p quantum-run -- lab/src/examples/grover.qsim \
+    --device cli/devices/line_of_five.qdev --transpile --top 3
+```
+
+```text
+size     5 qubits, 4 bits, 1170 instructions
+placed   q[0]→0 q[1]→1 q[2]→2 q[3]→3
+ended    q[0]→2 q[1]→0 q[2]→1 q[3]→3
+fitted   46 swaps; two-qubit gates 102 → 246, one-qubit 58 → 920 (550 turns about Z), depth 104 → 635
+predicted P(no error) = 0.0239, from the device's numbers
+
+outcome (m[0] m[1] m[2] m[3])  probability
+1 1 0 1                        0.0908
+0 0 0 0                        0.0704
+1 1 0 0                        0.0692
+…
+```
+
+Grover's search needs every pair of its four qubits to interact, which a line cannot give: the
+swaps more than double its entangling gates, and the noise of 246 `CZ`s at 0.8% each leaves the
+marked item, `1 1 0 1`, at 0.091, still the most likely but not far above a blind guess of
+1/16 (ideally it is 0.96). The 246 are after each run of gates on one pair of qubits is rebuilt
+with as few `CZ`s as it needs (280 without). The prediction, the product of every error-free
+chance, says a run is error-free 2.4% of the time; the rest of the 0.091 comes from runs whose
+errors still land on it, about as often as on any other outcome. Most of the one-qubit gates
+are turns about Z, which this chip makes in software, free.
+
+On small circuits the prediction sits a little below the engine:
+
+| Example | Swaps | `CZ`s | Predicted P(no error) | Right answer, exact engine |
+| --- | --- | --- | --- | --- |
+| `bell.qsim` | 0 | 1 | 0.928 | 0.936 (`00` or `11`) |
+| `ghz.qsim` | 0 | 4 | 0.796 | 0.824 (`00000` or `11111`) |
+| `bernstein_vazirani.qsim` | 1 | 6 | 0.790 | 0.816 (`1101`) |
+
+Errors that leave the answer alone (a phase flip just before a measurement, two flips that
+cancel) count against the prediction but not against the run, so it is a little low.
+
 ## The GHZ experiment: how far it goes
 
 `qsim experiment ghz` prepares a GHZ state of `n` qubits, lets every qubit dephase for 5 µs with
@@ -89,7 +137,7 @@ What it shows:
 | `Cargo.toml` | The crate: `quantum-sim` and `quantum-gpu` by path, nothing else. The binary is `qsim`. |
 | [`src/`](src/README.md) | Reading the command line, running, printing. |
 | [`tst/`](tst/README.md) | The tests, mirroring `src/`. |
-| `devices/` | Example device files (data, no code): `three_qubit_chip.qdev`, a typical transmon chip in a line. The format is described in `../src/lang/device_file.rs`. |
+| `devices/` | Example device files (data, no code): `three_qubit_chip.qdev`, a typical transmon chip in a line, running every gate; `line_of_five.qdev`, a line of five that runs only `rz`, `rx` and `cz`, for `--transpile`. The format is described in `../src/lang/device_file.rs`. |
 
 ## Rules
 

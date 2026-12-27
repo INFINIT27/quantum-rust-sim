@@ -37,10 +37,12 @@ use crate::constants::{
     WIRE_NOTE_FONT_PX, WIRE_SPACING_PX,
 };
 use crate::constants::{CALCULATOR_ANSWER_ROWS, CALCULATOR_SHOTS, SC_TWO_QUBIT_INFIDELITY};
+use crate::constants::{CHIP_QUBIT_RADIUS_PX, CHIP_QUBIT_SPACING_PX};
 use crate::constants::{SHOR_DEFAULT_A, SHOR_DEFAULT_N, SHOR_MAX_WORK_BITS, SHOR_RUN_SHOTS};
 use crate::device::DevicePreset;
 use crate::diagram::{angle_label, Diagram, Glyph, Item, Mark};
 use crate::examples::Example;
+use crate::fitting::Fit;
 use crate::lab::{register_of_each_bit, EngineChoice, Lab, OutcomeRow, Report};
 use crate::prose::{blocks, spans, Block, Span};
 use crate::saved::{check_name, Shelf};
@@ -377,7 +379,33 @@ impl eframe::App for LabApp {
             .show(ui, |ui| editor(ui, lab, hide_comments));
         let wire_notes = &mut self.wire_notes;
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.label(egui::RichText::new("Circuit").strong());
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Circuit").strong());
+                if lab.fit().is_some() {
+                    let mut show = lab.show_fitted();
+                    ui.checkbox(&mut show, "as fitted to the chip")
+                        .on_hover_text(
+                        "The circuit that actually runs: placed on the line, swaps added where \
+                         qubits that interact are not neighbours, every gate rewritten in rz, rx \
+                         and cz.",
+                    );
+                    lab.set_show_fitted(show);
+                }
+            });
+            if lab.show_fitted() {
+                match lab.fit() {
+                    Some(Ok(fit)) => fitted_view(ui, fit),
+                    Some(Err(why)) => message(ui, why, ui.visuals().error_fg_color),
+                    None => {}
+                }
+                ui.separator();
+                egui::ScrollArea::both().id_salt("results").show(ui, |ui| {
+                    experiment(ui, lab);
+                    ui.separator();
+                    results(ui, lab);
+                });
+                return;
+            }
             let Some(diagram) = lab.diagram() else {
                 ui.weak("Write a program to see its circuit.");
                 return;
@@ -1523,6 +1551,90 @@ fn report_rows(ui: &mut egui::Ui, report: &Report) {
             "and {} less likely outcome(s) not shown",
             report.hidden
         ));
+    }
+}
+
+/// The fitted circuit, the chip with where each program qubit started and ended, and what the
+/// fitting cost.
+fn fitted_view(ui: &mut egui::Ui, fit: &Fit) {
+    egui::ScrollArea::both()
+        .id_salt("fitted")
+        .max_height(DIAGRAM_MAX_HEIGHT_PX)
+        .show(ui, |ui| paint_diagram(ui, &fit.diagram, None, None));
+    ui.separator();
+    ui.label(egui::RichText::new("The chip").strong());
+    ui.weak("Each qubit with the program qubit it holds at the start (above) and the end (below).");
+    egui::ScrollArea::horizontal()
+        .id_salt("chip")
+        .show(ui, |ui| chip_map(ui, fit));
+    ui.label(fit.summary());
+}
+
+/// The chip in a line: each physical qubit, its links to its neighbours, and the program qubit it
+/// holds at the start and at the end.
+fn chip_map(ui: &mut egui::Ui, fit: &Fit) {
+    let m = fit.transpiled.start.len();
+    let row = 3.0 * CHIP_QUBIT_RADIUS_PX;
+    let size = egui::vec2(
+        m as f32 * CHIP_QUBIT_SPACING_PX,
+        2.0 * row + 2.0 * CHIP_QUBIT_RADIUS_PX,
+    );
+    let (response, painter) = ui.allocate_painter(size, egui::Sense::hover());
+    let visuals = ui.visuals();
+    let (ink, weak) = (visuals.text_color(), visuals.weak_text_color());
+    let stroke = egui::Stroke::new(LINE_WIDTH_PX, ink);
+    let font = egui::FontId::proportional(FONT_PX);
+    let centre = |p: usize| {
+        response.rect.min
+            + egui::vec2(
+                (p as f32 + 0.5) * CHIP_QUBIT_SPACING_PX,
+                row + CHIP_QUBIT_RADIUS_PX,
+            )
+    };
+    // The program qubit each physical qubit holds, at the start and at the end.
+    let mut start = vec![None; m];
+    let mut end = vec![None; m];
+    for (i, name) in fit.qubit_names.iter().enumerate() {
+        start[fit.transpiled.start[i]] = Some(name.as_str());
+        end[fit.transpiled.end[i]] = Some(name.as_str());
+    }
+    for p in 1..m {
+        let (a, b) = (centre(p - 1), centre(p));
+        painter.line_segment(
+            [
+                a + egui::vec2(CHIP_QUBIT_RADIUS_PX, 0.0),
+                b - egui::vec2(CHIP_QUBIT_RADIUS_PX, 0.0),
+            ],
+            stroke,
+        );
+    }
+    for p in 0..m {
+        let c = centre(p);
+        painter.circle_stroke(c, CHIP_QUBIT_RADIUS_PX, stroke);
+        painter.text(
+            c,
+            egui::Align2::CENTER_CENTER,
+            format!("Q{p}"),
+            font.clone(),
+            ink,
+        );
+        let above = c - egui::vec2(0.0, row);
+        let below = c + egui::vec2(0.0, row);
+        let name = |n: Option<&str>| n.unwrap_or("spare").to_string();
+        painter.text(
+            above,
+            egui::Align2::CENTER_CENTER,
+            name(start[p]),
+            font.clone(),
+            ink,
+        );
+        painter.text(
+            below,
+            egui::Align2::CENTER_CENTER,
+            name(end[p]),
+            font.clone(),
+            weak,
+        );
     }
 }
 

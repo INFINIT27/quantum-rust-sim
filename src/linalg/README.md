@@ -10,11 +10,13 @@
 
 | File | Job |
 | --- | --- |
-| `mod.rs` | Declares the layer and exports `Matrix`, `Complex`, `cis`, `ZERO`, `ONE`, `I`, `Pauli`, `PauliProduct`. |
-| `matrix.rs` | `Matrix`: products, tensor product, adjoint, trace, distance, the unitarity check. |
+| `mod.rs` | Declares the layer and exports `Matrix`, `Complex`, `cis`, `ZERO`, `ONE`, `I`, `Pauli`, `PauliProduct`, `Eigen`, `eigen_symmetric`, `diagonalize_together`. |
+| `matrix.rs` | `Matrix`: products, tensor product, adjoint, transpose, trace, determinant (by Gaussian elimination, derived), distance, the unitarity check. |
+| `symmetric.rs` | `eigen_symmetric`: a real symmetric matrix's eigenvalues and orthogonal eigenvectors by Jacobi's rotations (why they exist, why each rotation's angle, why it ends, derived); `diagonalize_together`: two commuting ones at once. |
 | `pauli.rs` | The Pauli matrices (Pauli 1927), and `PauliProduct`, which sends `|k⟩` to `factor(k)·|k ⊕ flips⟩`, derived in its doc comment. |
 
-No `constants.rs`: nothing here is tunable.
+No `constants.rs`: nothing here is tunable. (Jacobi's method runs until rounding stops it; where
+two eigenvalues count as equal is the caller's to say.)
 
 ## Sources
 

@@ -14,6 +14,10 @@
 //! - [`noise`]: channels, relaxation, readout error, devices, and compiling a noisy [`Program`].
 //! - [`engine`]: [`Exact`] (density matrix, up to 12 qubits, the reference) and [`Trajectories`]
 //!   (random pure-state runs, up to 30 qubits).
+//! - [`transpile`]: the back-end: placing, routing and synthesising a circuit for a device's
+//!   wiring and native gates, and checking the result is the same computation.
+//! - [`chip`]: designing the chip itself: its layout of qubits and couplers, each qubit's
+//!   frequency chosen so that no two collide, the yield once made, and the [`Device`] it is.
 //! - [`lang`]: the language, program text compiled into a [`Circuit`]; and device files, text
 //!   read into a [`Device`].
 //!
@@ -52,6 +56,7 @@
 
 #![warn(missing_docs)]
 
+pub mod chip;
 pub mod circuit;
 pub mod constants;
 pub mod engine;
@@ -60,6 +65,7 @@ pub mod lang;
 pub mod linalg;
 pub mod noise;
 pub mod physics;
+pub mod transpile;
 
 #[cfg(test)]
 #[path = "../tst/support.rs"]

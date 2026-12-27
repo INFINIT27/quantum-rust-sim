@@ -22,11 +22,24 @@
 //! `--expect` takes a product of Paulis on the program's qubits, by name: `Z(a)`,
 //! `X(q[0])*X(q[1])`. Its expectation `⟨P⟩ = Tr(ρP)` is between −1 and 1; `⟨Z(a)⟩` is
 //! `P(a = 0) − P(a = 1)`.
+//!
+//! # Fitting to the device
+//!
+//! With `--transpile`, the program is first placed, routed and rewritten in the device's native
+//! gates ([`quantum_sim::transpile`]), and the run prints what that cost: where each qubit was
+//! placed and where it ended, the swaps added, and the gate counts and depth before and after.
+//! Routing moves program qubits between physical ones, so an observable on a program qubit is
+//! read on the physical qubit holding it at the end. It also prints the probability that a run
+//! has no error at all, predicted from the device's numbers alone
+//! ([`quantum_sim::noise::no_error_probability`]): set beside what the engine finds, it shows how
+//! far a product of success rates gets.
 
 use std::collections::BTreeMap;
 
 use quantum_gpu::GpuTrajectories;
 use quantum_sim::lang::{compile, read_device};
+use quantum_sim::noise::no_error_probability;
+use quantum_sim::transpile::{transpile, Counts, Transpiled};
 use quantum_sim::{
     Engine, Error, Estimate, Exact, NoiseModel, Outcomes, Pauli, PauliProduct, Program,
     Trajectories,
@@ -49,20 +62,34 @@ pub struct Sources<'a> {
 /// as the message to print, with the file, line and column where the problem is.
 pub fn run(sources: Sources, options: &Options) -> Result<String, String> {
     let compiled = compile(sources.program).map_err(|e| located(sources.program_name, e))?;
-    let circuit = &compiled.circuit;
-    let program = match sources.device {
-        None => Program::ideal(circuit),
-        Some((name, text)) => {
-            let device = read_device(text).map_err(|e| located(name, e))?;
-            NoiseModel::for_device(device)
-                .and_then(|model| model.compile(circuit))
-                .map_err(|e| format!("{name}: {e}"))?
+    let device = match sources.device {
+        None => None,
+        Some((name, text)) => Some((name, read_device(text).map_err(|e| located(name, e))?)),
+    };
+    let fitted: Option<Transpiled> = match &device {
+        Some((name, device)) if options.transpile => {
+            Some(transpile(&compiled.circuit, device).map_err(|e| format!("{name}: {e}"))?)
         }
+        _ => None,
+    };
+    let circuit = fitted
+        .as_ref()
+        .map_or(&compiled.circuit, |fit| &fit.circuit);
+    let program = match device {
+        None => Program::ideal(circuit),
+        Some((name, device)) => NoiseModel::for_device(device)
+            .and_then(|model| model.compile(circuit))
+            .map_err(|e| format!("{name}: {e}"))?,
+    };
+    // Where each program qubit is read at the end: itself, or where routing left it.
+    let end: Vec<usize> = match &fitted {
+        Some(fit) => fit.end.clone(),
+        None => (0..compiled.qubit_names.len()).collect(),
     };
     let observables = options
         .expect
         .iter()
-        .map(|text| observable(text, &compiled.qubit_names))
+        .map(|text| observable(text, &compiled.qubit_names, &end))
         .collect::<Result<Vec<_>, String>>()?;
 
     let engine_error = |e: Error| match e {
@@ -118,6 +145,13 @@ pub fn run(sources: Sources, options: &Options) -> Result<String, String> {
         compiled.bit_names.len(),
         circuit.instructions().len()
     );
+    if let Some(fit) = &fitted {
+        out += &fit_report(fit, &compiled.qubit_names);
+        out += &format!(
+            "predicted P(no error) = {:.4}, from the device's numbers\n",
+            no_error_probability(&program)
+        );
+    }
     out += &outcome_table(&outcomes, &compiled.bit_names, options.top);
     out += &expectation_table(&options.expect, &expectations, outcomes.shots.is_some());
     Ok(out)
@@ -149,7 +183,7 @@ fn sampled(counts: &BTreeMap<u64, usize>, num_bits: usize) -> Outcomes {
 }
 
 /// A Pauli product written as `P(name)` factors joined by `*`, on the named qubits.
-fn observable(text: &str, qubit_names: &[String]) -> Result<PauliProduct, String> {
+fn observable(text: &str, qubit_names: &[String], end: &[usize]) -> Result<PauliProduct, String> {
     let wrong = |why: &str| {
         format!("`--expect {text}`: {why}; write Paulis on named qubits, as in `Z(a)*X(b)`")
     };
@@ -177,9 +211,34 @@ fn observable(text: &str, qubit_names: &[String]) -> Result<PauliProduct, String
             .iter()
             .position(|n| n == name)
             .ok_or_else(|| wrong(&format!("the program has no qubit `{name}`")))?;
-        factors.push((qubit, pauli));
+        factors.push((end[qubit], pauli));
     }
     PauliProduct::new(&factors).map_err(|e| wrong(&e.to_string()))
+}
+
+/// What fitting the program to the device cost: where each qubit went, the swaps, and the
+/// counts before and after.
+fn fit_report(fit: &Transpiled, qubit_names: &[String]) -> String {
+    let places = |layout: &[usize]| {
+        qubit_names
+            .iter()
+            .zip(layout)
+            .map(|(name, p)| format!("{name}→{p}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let change = |what: &str, before: usize, after: usize| format!("{what} {before} → {after}");
+    let (b, a): (Counts, Counts) = (fit.before, fit.after);
+    format!(
+        "placed   {}\nended    {}\nfitted   {} swaps; {}, {} ({} turns about Z), {}\n",
+        places(&fit.start),
+        places(&fit.end),
+        fit.swaps,
+        change("two-qubit gates", b.two_qubit, a.two_qubit),
+        change("one-qubit", b.one_qubit, a.one_qubit),
+        a.z_turns,
+        change("depth", b.depth, a.depth),
+    )
 }
 
 /// The outcomes, likeliest first, at most `top` of them.

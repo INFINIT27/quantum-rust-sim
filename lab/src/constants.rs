@@ -677,3 +677,22 @@ pub const CALCULATOR_SHOTS: usize = 100;
 ///
 /// **If you change it.** Only the length of that list changes.
 pub const CALCULATOR_ANSWER_ROWS: usize = 8;
+
+/// The radius of a qubit in the map of the chip a program was fitted to.
+///
+/// **Why this value.** Room for its label, `Q12`, at the window's font size.
+///
+/// **Used by.** [`crate::app`], drawing the chip under the fitted circuit.
+///
+/// **If you change it.** Keep it under half of [`CHIP_QUBIT_SPACING_PX`], or neighbours touch.
+pub const CHIP_QUBIT_RADIUS_PX: f32 = 16.0;
+
+/// The distance between neighbouring qubits' centres in the map of the chip.
+///
+/// **Why this value.** Wide enough for a register element's name (`q[12]`) above and below each
+/// qubit, so a line of 12 fits the window without scrolling.
+///
+/// **Used by.** [`crate::app`].
+///
+/// **If you change it.** Smaller crowds the names; larger makes long lines scroll sooner.
+pub const CHIP_QUBIT_SPACING_PX: f32 = 72.0;

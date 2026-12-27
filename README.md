@@ -56,6 +56,8 @@ what to change there (**Edit here to**), and what lives elsewhere (**Not here**)
 | [`src/circuit/`](src/circuit/README.md) | Gates, circuits, the layout in time |
 | [`src/noise/`](src/noise/README.md) | Channels, relaxation, readout, devices, compiling a noisy program |
 | [`src/engine/`](src/engine/README.md) | The exact and trajectory engines and their kernels |
+| [`src/transpile/`](src/transpile/README.md) | The back-end: placing a circuit on a chip, routing it with swaps, rewriting it in the chip's native gates, optimising it, and checking it still computes the same thing |
+| [`src/chip/`](src/chip/README.md) | Designing the chip: a layout of qubits and couplers (line, ring, grid, heavy hexagon), a frequency for each qubit that collides with none near it, the yield once made, and the device it is |
 | [`src/lang/`](src/lang/README.md) | The language: lexer, parser, compiler into circuits, and its library of gates (`use fourier.qft`); device files (`.qdev`), the hardware as text |
 | [`tst/`](tst/README.md) | The tests, mirroring `src/` |
 | [`lab/`](lab/README.md) | The quantum lab: a desktop app that edits, draws and runs programs |

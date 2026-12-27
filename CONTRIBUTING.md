@@ -78,7 +78,9 @@ this system, so the code is also the textbook.
   GitHub runs the same five checks on every pull request into `main`
   ([`.github/workflows/rust.yml`](.github/workflows/rust.yml), job `checks`), on Linux. That
   catches what one machine cannot, such as the last bits of the maths library differing between
-  Windows and Linux. A pull request merges only once its run has passed (section 4).
+  Windows and Linux. A pull request merges only once its run has passed (section 4). There the
+  debug tests are compiled with a little optimisation (`opt-level = 1`), which keeps their overflow
+  checks and debug assertions and cuts them from minutes to seconds.
   Long measurements are `#[ignore]`d; run them with `cargo test --release -- --ignored` when you
   touch what they measure, and update the numbers they feed (`README.md`, How fast).
 
@@ -110,7 +112,9 @@ this system, so the code is also the textbook.
   mod tests;
   ```
 - **Layers depend downwards only:** `engine` → `noise` → `circuit` → `linalg`, with `physics` used
-  by `noise`, and `lang` above `circuit` (and, for device files, above `noise` and `physics`). The
+  by `noise`, `lang` above `circuit` (and, for device files, above `noise` and `physics`), and
+  `transpile` (the back-end) above `engine` and `noise`, and `chip` (designing the chip) above
+  `noise` and `physics`. The
   lab app (`lab/`), the GPU engine (`gpu/`) and the runner (`cli/`) are
   separate crates above the whole
   library; nothing in the library reads them.

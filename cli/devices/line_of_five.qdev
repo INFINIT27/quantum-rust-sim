@@ -1,0 +1,30 @@
+# A five-qubit superconducting chip in a line, 0 - 1 - 2 - 3 - 4, that runs only its native gates.
+#
+# Run a program on it with `--transpile`, which places the program's qubits, adds swaps where two
+# qubits that must interact are not neighbours, and rewrites every gate in the three below:
+#
+# - rz: a turn about Z, done in software by shifting the phase of every later pulse, so it takes
+#   no time and adds no error.
+# - rx: a turn about X, a microwave pulse.
+# - cz: the one entangling gate, between neighbours only.
+#
+# The numbers are typical of current transmon chips, not one published chip's calibration.
+
+measure 1us
+reset 500ns
+
+qubit 0..5 {
+    t1 100us; t2 80us
+    temperature 50mK; frequency 5GHz
+    readout 2%, 4%
+    reset_error 1%
+}
+
+gate rz {}                                  # free: a change of reference frame
+gate rx { time 30ns; error 0.05% }
+gate cz { time 200ns; error 0.8% published }
+
+link 0, 1 { zz 50kHz }
+link 1, 2 { zz 50kHz }
+link 2, 3 { zz 50kHz }
+link 3, 4 { zz 50kHz }
