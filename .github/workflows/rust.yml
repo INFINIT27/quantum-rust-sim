@@ -20,6 +20,11 @@ env:
   CARGO_TERM_COLOR: always
   # No debug info in CI: it is only for debuggers, and it makes the build larger and slower.
   CARGO_PROFILE_DEV_DEBUG: 0
+  # The debug tests are there for their overflow checks and debug assertions, which are settings
+  # of their own and stay on at any optimisation level. Unoptimised, the library's tests took over
+  # five minutes here; optimised a little (level 1) they take seconds and test the same things.
+  # Dependencies are already optimised (Cargo.toml). Locally `cargo test` stays unoptimised.
+  CARGO_PROFILE_DEV_OPT_LEVEL: 1
 
 jobs:
   checks:

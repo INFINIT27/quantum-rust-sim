@@ -144,3 +144,30 @@ pub fn integrate_master_equation(
     }
     r
 }
+
+/// A random unitary of any size with no structure: random complex entries made orthonormal
+/// column by column (Gram–Schmidt: subtract from each column its projections on the ones before,
+/// then scale it to length 1).
+pub fn random_unitary(rng: &mut ChaCha8Rng, size: usize) -> Matrix {
+    let mut columns: Vec<Vec<Complex>> = Vec::new();
+    for _ in 0..size {
+        let mut v: Vec<Complex> = (0..size)
+            .map(|_| Complex::new(rng.gen::<f64>() - 0.5, rng.gen::<f64>() - 0.5))
+            .collect();
+        for u in &columns {
+            let overlap: Complex = u.iter().zip(&v).map(|(a, b)| a.conj() * b).sum();
+            for (x, y) in v.iter_mut().zip(u) {
+                *x -= overlap * y;
+            }
+        }
+        let norm = v.iter().map(|z| z.norm_sqr()).sum::<f64>().sqrt();
+        columns.push(v.into_iter().map(|z| z / norm).collect());
+    }
+    let mut m = Matrix::zeros(size);
+    for (c, column) in columns.iter().enumerate() {
+        for (r, z) in column.iter().enumerate() {
+            m.set(r, c, *z);
+        }
+    }
+    m
+}

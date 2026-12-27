@@ -4,6 +4,106 @@ Day-by-day record of changes to `quantum-sim`, newest first. One `##` heading pe
 (`YYYY-MM-DD`), grouped under `Added` / `Changed` / `Removed` / `Fixed` / `Docs`. Each entry says
 what changed and why.
 
+## 2026-12-27
+
+### Added
+
+- **A back-end that fits a circuit to a chip** (`src/transpile/`). A chip runs a few native gates
+  (say `rz`, `rx`, `cz`), and a two-qubit gate only between coupled qubits; until now a program
+  using anything else was refused. These are the steps silicon design tools take, done for qubits:
+  - **Placement:** greedy, by how often qubits interact, trying each first qubit and keeping the
+    layout that needs the fewest swaps.
+  - **Routing:** swaps along a shortest path (breadth-first search on the chip's graph) until
+    a gate's qubits are neighbours. A swap moves a state exactly, so only the layout changes.
+  - **Synthesis:** any one-qubit gate as three turns, by Euler angles derived from its matrix;
+    a turn about one axis from turns about the others; `CNOT`, `CZ`, the controlled phase and
+    `SWAP` from one entangling gate.
+  - **Optimisation:** a run of one-qubit gates is one 2×2 unitary, so it becomes at most three
+    turns; back-to-back self-inverse pairs are removed.
+  - **Equivalence checking:** a circuit's whole unitary, compared up to a global phase by
+    `1 − |Tr(U†V)|/D` (zero exactly for a phase, by Cauchy–Schwarz). Every step is tested this
+    way, and the whole pipeline against the exact engine's outcomes.
+
+  Chip shapes (`line`, `ring`, `grid`) build topologies for tests; a device's links give its own.
+- **`qsim --transpile`** fits the program to the `--device` before running it, prints where each
+  qubit went and what that cost (swaps, gate counts, depth, turns about Z), the predicted chance
+  of no error, and reads observables where routing left their qubits.
+  `cli/devices/line_of_five.qdev` is a chip that runs only `rz`, `rx` and `cz` in a line.
+- **Routing that looks ahead.** A gate `d` apart needs `d − 1` swaps whichever are chosen, but
+  which ones is free, so each swap is now the one that leaves the next twenty gates' qubits
+  closest, nearer gates counting more. Grover's search on a line of five: 70 swaps become 46,
+  and its two-qubit gates 330 become 280.
+- **Any two-qubit gate, from at most three entangling gates** (`transpile/two_qubit.rs`). Every
+  two-qubit unitary is one-qubit gates around a core `exp(i(a·X⊗X + b·Y⊗Y + c·Z⊗Z))` of three
+  numbers, found by moving to a basis of Bell states in which one-qubit gates are real rotations
+  and diagonalising `UᵀU` there; the core takes three `CNOT`s, two if a coordinate is zero, one
+  if it is a `CNOT`'s, none for one-qubit gates alone. All derived, with Jacobi's method for real
+  symmetric matrices (`linalg/symmetric.rs`) and a determinant (`Matrix::determinant`) written
+  for it. `Unitary2` is now synthesised on any chip, and the optimiser rebuilds every run of
+  gates on one pair of qubits that would take fewer: on a line, Grover's search goes from 280
+  `CZ`s to 246 (the marked item from 0.075 to 0.091), the ripple adder from 95 to 80, division
+  from 469 to 421.
+- **A gate that is one turn is written as one turn:** synthesis used to write `Rx(θ)` as three
+  gates by its Euler angles; it now checks first. Grover's one-qubit gates 1082 become 996.
+- **How likely a run is to have no error** (`noise::no_error_probability`): every channel's Pauli
+  twirl does nothing with probability `w_I = Σ|Tr K|²/d²`, so a run with independent errors is
+  error-free with the product of them, times each measurement's chance of reading right. This is
+  the estimated success probability hardware papers compare against. It sits a little below the
+  exact engine's right answer (Bell 0.928 against 0.936), since some errors leave the answer alone.
+- **The lab's chip in a line** (`DevicePreset::Line`): the superconducting chip wired as a real
+  one, neighbours only, running `rz` (free), `rx` and `cz`. Every program is fitted to it on each
+  edit (`lab/src/fitting.rs`) and runs fitted. "as fitted to the chip" in the circuit panel draws
+  the fitted circuit, a map of the chip with where each qubit started and ended, and the cost;
+  the report says it too. The step view, which follows the program as written, says it does not
+  apply there.
+- **Designing the chip itself** (`src/chip/`), the second part of designing circuits for a chip.
+  The back-end fits a program to a chip that exists; this designs the chip:
+  - **Layouts:** a line, a ring, a grid and a heavy hexagon (chains joined by bridges, no qubit
+    with more than three neighbours), each at the smallest size with enough qubits.
+  - **Collisions:** two coupled qubits stop being separate where a gap between their levels
+    (`|Δ|`, `|Δ + α|`, `|Δ − α|`) closes against the coupling; two qubits sharing a neighbour couple
+    through it by `J = (g_A·g_B/2)(1/(f_A − f_M) + 1/(f_B − f_M))`, derived by eliminating the
+    neighbour, and collide when their own gap closes against `J`.
+  - **Frequency plans:** every pair that could collide gets a different colour (distance-two
+    graph colouring with the smallest reach between neighbours, by backtracking), colours become
+    evenly spaced frequencies, and the spacing and order with the most margin under the `ZZ` budget
+    are kept.
+  - **Yield:** how often a chip made with its frequencies off by a Gaussian scatter still has no
+    collision, with Gaussian draws derived from uniform ones (Box–Muller).
+  - **Device:** the plan as a `Device` built from its physics, so a program can be fitted to the
+    chip just designed and run.
+
+  First results, with a typical transmon's figures and 20 MHz of scatter: lines, rings and heavy
+  hexagons keep 55 MHz of margin and work about 80% of the time at 16 qubits; a grid crowds five or
+  more frequencies together and works 7% of the time. On a six-qubit Fourier round trip a grid
+  needs the fewest swaps and reads the answer most often (0.25 against 0.14 on a line), and the
+  chip's always-on `ZZ` takes a large share of every shape's success.
+- **`Error::NoFrequencyPlan`**, for a chip whose frequencies cannot all be kept apart within its
+  `ZZ` budget, with the best any plan reaches.
+
+### Fixed
+
+- **A gate that is one turn is recognised on every machine.** Synthesis compared a gate with a
+  turn by `phase_distance`, which grows as the square of their difference, against `1e-15`: true
+  turns came out up to `6.7e-16` on Windows, and on Linux, whose `sin` and `cos` round differently,
+  some crossed the line and were written as three turns, so the fitted circuit differed between
+  the two. It now compares entries once the global phase is removed, which grows in proportion to
+  the difference, against `1e-12`: true turns are within `1e-15` and every other gate the tests
+  make is `1e-3` or more away.
+- **A chip test that hung on the exact fitted circuit.** It asserted that on a ring the chip's
+  `ZZ` pushes the right answer below the no-error prediction (0.15 against 0.17 on Windows); on
+  GitHub's Linux runner it was 0.19, since the fitted circuit, and so how long each qubit idles
+  under `ZZ`, came out different. The test now asserts what holds with a wide margin on every
+  shape: `ZZ` lowers the right answer, and without it the answer beats the prediction.
+
+### Changed
+
+- **CI compiles the debug tests with a little optimisation** (`CARGO_PROFILE_DEV_OPT_LEVEL: 1` in
+  `.github/workflows/rust.yml`). The debug test step had grown to eight and a half minutes, five
+  and a half of them the library's tests run unoptimised. Overflow checks and debug assertions,
+  the reason for a debug run, stay on at any optimisation level; on this machine the library's
+  tests went from 121 s to 9.5 s, every test still run.
+
 ## 2026-12-26
 
 ### Added

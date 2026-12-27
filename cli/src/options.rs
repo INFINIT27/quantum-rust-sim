@@ -1,7 +1,7 @@
 //! The command line: what `qsim` was asked to do.
 //!
 //! ```text
-//! qsim PROGRAM.qsim [--device FILE.qdev] [--engine exact|trajectories|gpu]
+//! qsim PROGRAM.qsim [--device FILE.qdev [--transpile]] [--engine exact|trajectories|gpu]
 //!                   [--shots N] [--seed S] [--expect OBSERVABLE]... [--top N]
 //! qsim experiment ghz [--sizes 2,4,8] [--shots N] [--seed S] [--engines exact,trajectories,gpu]
 //! qsim --help
@@ -25,6 +25,9 @@ usage: qsim PROGRAM.qsim [options]
 
 options:
   --device FILE.qdev      the hardware, noise included (default: ideal, no noise)
+  --transpile             fit the program to the device first: place its qubits, add swaps
+                          where the wiring needs them, and rewrite every gate in the gates
+                          the device runs; prints what that cost
   --engine NAME           exact (default; up to 12 qubits), trajectories (up to 30),
                           or gpu (the trajectory engine on this machine's GPU)
   --shots N               shots for trajectories and gpu (default 1000)
@@ -74,6 +77,8 @@ pub struct Options {
     pub program: PathBuf,
     /// The device file; `None` for the ideal computation.
     pub device: Option<PathBuf>,
+    /// Whether to fit the program to the device (place, route, synthesise) before running it.
+    pub transpile: bool,
     /// The engine.
     pub engine: EngineChoice,
     /// Shots, for the trajectory engines.
@@ -104,6 +109,7 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
     }
     let mut program = None;
     let mut device = None;
+    let mut transpile = false;
     let mut engine = EngineChoice::Exact;
     let mut shots = DEFAULT_SHOTS;
     let mut seed = DEFAULT_SEED;
@@ -120,6 +126,7 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
         match word.as_str() {
             "--help" | "-h" => return Ok(Command::Help),
             "--device" => device = Some(PathBuf::from(value("--device")?)),
+            "--transpile" => transpile = true,
             "--engine" => {
                 engine = match value("--engine")?.as_str() {
                     "exact" => EngineChoice::Exact,
@@ -147,9 +154,15 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
     if shots == 0 {
         return Err("`--shots` must be at least 1".to_string());
     }
+    if transpile && device.is_none() {
+        return Err(
+            "`--transpile` fits a program to a device; give one with `--device`".to_string(),
+        );
+    }
     Ok(Command::Run(Options {
         program,
         device,
+        transpile,
         engine,
         shots,
         seed,

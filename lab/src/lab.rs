@@ -14,6 +14,9 @@
 //! The GPU engine is opened once, on a thread of its own when the app starts ([`Lab::find_gpu`]):
 //! finding a GPU and compiling its kernels takes a moment, and is never worth doing again. The
 //! engine is offered only once a GPU is found, and every run after uses the same one.
+//!
+//! On a device that runs only its native gates between neighbours ([`DevicePreset::fits`]), the
+//! program is fitted to it on every edit ([`crate::fitting`]), and a run runs the fitted circuit.
 
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -31,6 +34,7 @@ use crate::constants::{
 use crate::device::DevicePreset;
 use crate::diagram::{seconds_label, Diagram};
 use crate::examples::Example;
+use crate::fitting::{fit, Fit};
 use crate::steps::{snapshots, Snapshot};
 
 /// Which engine runs the program.
@@ -225,7 +229,10 @@ pub fn run_program_on(
     gpu: Option<&mut GpuTrajectories>,
 ) -> Result<Report, String> {
     let started = Instant::now();
-    let circuit: &Circuit = &compiled.circuit;
+    let fitted = fit(compiled, device)?;
+    let circuit: &Circuit = fitted
+        .as_ref()
+        .map_or(&compiled.circuit, |f| &f.transpiled.circuit);
     let model = device
         .noise_model(circuit.num_qubits())
         .map_err(|e| e.to_string())?;
@@ -255,11 +262,14 @@ pub fn run_program_on(
     } else {
         String::new()
     };
-    let summary = format!(
+    let mut summary = format!(
         "{} operations{on_device}; simulated in {}",
         program.ops.len(),
         seconds_label(started.elapsed().as_secs_f64())
     );
+    if let Some(fit) = &fitted {
+        summary = format!("{}\n{summary}", fit.summary());
+    }
     Ok(Report {
         title,
         bit_names: compiled.bit_names.clone(),
@@ -317,6 +327,8 @@ pub struct Lab {
     source: String,
     compiled: Result<Compiled, Error>,
     diagram: Option<Diagram>,
+    fit: Option<Result<Fit, String>>,
+    show_fitted: bool,
     device: DevicePreset,
     engine: EngineChoice,
     shots: usize,
@@ -344,6 +356,8 @@ impl Lab {
             source: String::new(),
             compiled: lang::compile(""),
             diagram: None,
+            fit: None,
+            show_fitted: false,
             device: DevicePreset::default(),
             engine: EngineChoice::default(),
             shots: DEFAULT_SHOTS,
@@ -375,8 +389,32 @@ impl Lab {
         self.compiled = lang::compile(&self.source);
         if let Ok(compiled) = &self.compiled {
             self.diagram = Some(Diagram::of(compiled));
+            self.refresh_fit();
             self.refresh_steps();
         }
+    }
+
+    /// Fit the current program to the device, if the device needs it.
+    fn refresh_fit(&mut self) {
+        if let Ok(compiled) = &self.compiled {
+            self.fit = fit(compiled, self.device).transpose();
+        }
+    }
+
+    /// The program fitted to the device, or why it could not be; `None` on a device that runs
+    /// programs as written.
+    pub fn fit(&self) -> Option<&Result<Fit, String>> {
+        self.fit.as_ref()
+    }
+
+    /// Whether the circuit panel shows the fitted circuit instead of the program's.
+    pub fn show_fitted(&self) -> bool {
+        self.show_fitted && self.fit.is_some()
+    }
+
+    /// Show the fitted circuit, or the program's.
+    pub fn set_show_fitted(&mut self, show: bool) {
+        self.show_fitted = show;
     }
 
     /// Start working out the snapshots of the current program on the current device, on a thread
@@ -392,6 +430,15 @@ impl Lab {
         }
         let generation = self.steps_generation.fetch_add(1, Ordering::SeqCst) + 1;
         let n = compiled.circuit.num_qubits();
+        if self.device.fits() {
+            self.steps = Some(Err(format!(
+                "The step view follows the program as written, and the {} runs a fitted circuit \
+                 instead; choose another device to step through it.",
+                self.device.name()
+            )));
+            self.steps_pending = None;
+            return;
+        }
         if n > STEP_VIEW_MAX_QUBITS {
             self.steps = Some(Err(format!(
                 "The step view follows up to {STEP_VIEW_MAX_QUBITS} qubits; this program has {n}."
@@ -461,6 +508,7 @@ impl Lab {
     pub fn set_device(&mut self, device: DevicePreset) {
         if device != self.device {
             self.device = device;
+            self.refresh_fit();
             self.refresh_steps();
         }
     }

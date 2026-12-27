@@ -6,7 +6,9 @@
 //! - [`lab`]: the program being edited, what it compiles to, the run settings, and runs on a
 //!   thread of their own.
 //! - [`diagram`]: a circuit laid out as wires and columns.
-//! - [`device`]: the hardware presets, ideal or a superconducting chip.
+//! - [`device`]: the hardware presets, ideal or a superconducting chip, wired every pair to every
+//!   pair or in a line.
+//! - [`fitting`]: a program fitted to the chip in a line, drawn, with what it cost.
 //! - [`examples`]: the example programs.
 //! - [`prose`]: comments and messages as formatted text: code, bold, paragraphs, lists.
 //! - [`calculator`]: sums such as `13 × 7` written as circuits from the library, and the answer
@@ -27,6 +29,7 @@ pub mod constants;
 pub mod device;
 pub mod diagram;
 pub mod examples;
+pub mod fitting;
 pub mod lab;
 pub mod prose;
 pub mod saved;
@@ -38,6 +41,7 @@ pub use calculator::{Answer, Calculation, Operation};
 pub use device::DevicePreset;
 pub use diagram::{Diagram, Glyph, Item, Mark};
 pub use examples::Example;
+pub use fitting::Fit;
 pub use lab::{EngineChoice, Lab, OutcomeRow, Report};
 pub use saved::{SavedExample, Shelf};
 pub use steps::{BasisRow, QubitView, Snapshot};

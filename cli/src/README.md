@@ -10,7 +10,7 @@
 | `main.rs` | The binary: reads the files the command line names, runs, prints, sets the exit status. |
 | `lib.rs` | The crate, and what it re-exports. |
 | `options.rs` | `parse_args`, `Options`, `EngineChoice`, `USAGE`: the command line in one pass. |
-| `run.rs` | `run` and `Sources`: compile, read the device, run on the engine, print. Why an outcome's standard error is `√(p̂(1 − p̂)/N)` (a binomial count), and how an observable is written. |
+| `run.rs` | `run` and `Sources`: compile, read the device, run on the engine, print. Why an outcome's standard error is `√(p̂(1 − p̂)/N)` (a binomial count), and how an observable is written. With `--transpile`, the program fitted to the device first, and what that cost printed; observables read where routing left their qubits. |
 | `experiment.rs` | `qsim experiment ghz`: how a GHZ state's coherence dies as it grows, from 2 qubits to each engine's limit, against `e^(−n·t/T2)`, derived; why a GHZ state is blind to `ZZ` coupling; each engine timed. Each size's program and device are written as text and read by the language. |
 | `constants.rs` | The defaults below. |
 

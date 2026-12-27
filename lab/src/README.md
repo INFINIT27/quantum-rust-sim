@@ -13,8 +13,9 @@
 | --- | --- |
 | `lib.rs` | Declares the modules and exports the main types. |
 | `main.rs` | Opens the window. |
-| `constants.rs` | The superconducting preset's numbers (`SC_*`), a run's defaults (`DEFAULT_SHOTS`, `MAX_SHOTS`, `TRAJECTORY_SEED`), the results' row budget, the angle labels' largest denominator, the window's sizes (`*_PX`), and how often a running lab checks for its result. |
-| `device.rs` | `DevicePreset`: `Ideal` or `Superconducting`, and the `quantum_sim::Device` and noise model each gives for a number of qubits. Every pair of qubits is linked; only neighbours are coupled. |
+| `constants.rs` | The superconducting preset's numbers (`SC_*`), a run's defaults (`DEFAULT_SHOTS`, `MAX_SHOTS`, `TRAJECTORY_SEED`), the results' row budget, the angle labels' largest denominator, the window's sizes (`*_PX`, the chip map's `CHIP_QUBIT_*` among them), and how often a running lab checks for its result. |
+| `device.rs` | `DevicePreset`: `Ideal`, `Superconducting` or `Line`, and the `quantum_sim::Device` and noise model each gives for a number of qubits. On `Superconducting` every pair of qubits is linked and every gate kind runs; on `Line` only neighbours are linked and only `rz` (free), `rx` and `cz` run, so programs are fitted first (`fits`). Only neighbours are coupled on either. |
+| `fitting.rs` | `fit` and `Fit`: a program fitted to the chip in a line (`quantum_sim::transpile`), its circuit drawn on physical-qubit wires (`Q2: b`), and the predicted chance of no error; `summary` for the report. |
 | `diagram.rs` | `Diagram`, `Item`, `Glyph`, `Mark`: a circuit as wires (qubits, then bits) and columns. Each instruction goes in the first column free on every wire its vertical line crosses. A custom gate's call is one item (`Glyph::Custom`), a box across its qubits standing for all its instructions (`Item::instructions`). Also `gate_label`, `angle_label` (fractions of π) and `seconds_label`. |
 | `examples.rs` | `Example`: the example programs, compiled into the binary from `examples/*.qsim`. |
 | `prose.rs` | Comments and messages as formatted text: `spans` (code between backticks, `**bold**`, `*italic*`, with the rules that leave `2*a*b` and `a_k` alone) and `blocks` (wrapped lines joined into paragraphs, list items, and lines indented by four spaces kept as typed). `app.rs` paints them. |

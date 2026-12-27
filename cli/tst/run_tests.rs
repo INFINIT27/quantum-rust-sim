@@ -16,6 +16,7 @@ fn options(engine: EngineChoice, expect: &[&str]) -> Options {
     Options {
         program: PathBuf::from("bell.qsim"),
         device: None,
+        transpile: false,
         engine,
         shots: 4000,
         seed: 7,
@@ -247,4 +248,46 @@ fn bits_are_printed_in_the_order_they_were_declared() {
         printed.contains("outcome (m[0] m[1] n)  probability\n1 0 0                  1.0000\n"),
         "{printed}"
     );
+}
+
+#[test]
+fn a_program_fitted_to_a_line_prints_what_it_cost_and_computes_the_same() {
+    // Three qubits that all talk to each other, on a line of three that runs only turns about Z
+    // and X and CZ: no placement puts every pair side by side, so routing must add a swap, and
+    // one is enough.
+    let triangle = "qubit a, b, c\nbit m[2]\na.ry(0.9).cnot(b)\nb.cnot(c).ry(0.4)\nc.cnot(a)\n\
+                    a => m[0]; b => m[1]\n";
+    let line = "qubit 0..3 {}\ngate rz, rx, cz {}\nlink 0, 1\nlink 1, 2\n";
+    let expect = ["Z(a)*Z(c)", "Z(b)", "X(c)"];
+    let mut fit = options(EngineChoice::Exact, &expect);
+    fit.transpile = true;
+    let fitted = run(sources(triangle, Some(line)), &fit).unwrap();
+    let ideal = run(
+        sources(triangle, None),
+        &options(EngineChoice::Exact, &expect),
+    )
+    .unwrap();
+    assert!(fitted.contains("placed   a→"));
+    assert!(fitted.contains("1 swaps; two-qubit gates 3 → "), "{fitted}");
+    // The same outcomes, and the same expectations though the qubits moved.
+    assert_eq!(rows(&fitted), rows(&ideal));
+    let values = |s: &str| -> Vec<f64> {
+        s.lines()
+            .skip_while(|l| !l.starts_with("expectation"))
+            .skip(1)
+            .map(|l| l.split_whitespace().last().unwrap().parse().unwrap())
+            .collect()
+    };
+    let (a, b) = (values(&fitted), values(&ideal));
+    assert_eq!(a.len(), 3);
+    assert!(a.iter().any(|v| v.abs() > 0.1), "{a:?}");
+    for (x, y) in a.iter().zip(&b) {
+        assert!((x - y).abs() < 1e-4, "{a:?} {b:?}");
+    }
+    // Without fitting, the device refuses the program's gates.
+    let refused = run(
+        sources(triangle, Some(line)),
+        &options(EngineChoice::Exact, &expect),
+    );
+    assert!(refused.unwrap_err().contains("chip.qdev"));
 }

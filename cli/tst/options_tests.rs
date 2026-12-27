@@ -24,6 +24,7 @@ fn a_program_alone_runs_ideally_and_exactly_with_the_stated_defaults() {
         Options {
             program: PathBuf::from("bell.qsim"),
             device: None,
+            transpile: false,
             engine: EngineChoice::Exact,
             shots: DEFAULT_SHOTS,
             seed: DEFAULT_SEED,
@@ -43,6 +44,7 @@ fn every_option_is_read_in_any_order() {
         Options {
             program: PathBuf::from("a.qsim"),
             device: Some(PathBuf::from("chip.qdev")),
+            transpile: false,
             engine: EngineChoice::Trajectories,
             shots: 4000,
             seed: 7,
@@ -51,6 +53,7 @@ fn every_option_is_read_in_any_order() {
         }
     );
     assert_eq!(options("a.qsim --engine gpu").engine, EngineChoice::Gpu);
+    assert!(options("a.qsim --device chip.qdev --transpile").transpile);
     assert_eq!(parse_args(&args("--help")), Ok(Command::Help));
     assert_eq!(parse_args(&args("a.qsim -h")), Ok(Command::Help));
 }
@@ -65,6 +68,7 @@ fn each_mistake_on_the_command_line_says_what_is_wrong() {
     assert!(mistake("a.qsim --shots 0").contains("at least 1"));
     assert!(mistake("a.qsim --verbose").contains("`--verbose` is not an option"));
     assert!(mistake("a.qsim b.qsim").contains("`b.qsim` is a second program"));
+    assert!(mistake("a.qsim --transpile").contains("give one with `--device`"));
 }
 
 #[test]

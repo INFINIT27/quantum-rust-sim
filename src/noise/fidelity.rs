@@ -83,8 +83,37 @@
 //! the flip probability is `(1 − (1 − 2p)^N)/2`, growing as `N`. A model that replaces coherent
 //! errors by their twirl therefore underestimates repeated, aligned errors, by a factor of about
 //! `N` (`coherent_errors_add_in_amplitude_and_twirled_ones_in_probability`).
+//!
+//! # How likely a whole run is to have no error
+//!
+//! The twirl's weight on doing nothing, `w_I = Σₖ |Tr Kₖ|²/d²`, is the probability that the twirled
+//! channel applies no error at all. (It is also fixed by `F̄`: from the formula above,
+//! `F̄ = (d·w_I + 1)/(d + 1)`.) Twirl every channel of a program and treat each as an independent
+//! event: the run is error-free with probability
+//!
+//! ```text
+//! P(no error) = Π_channels w_I · Π_measurements (1 − (f₀ + f₁)/2)
+//! ```
+//!
+//! the last factor the chance a measurement reads its bit right, averaged over the bit being `0`
+//! or `1` (`f₀`, `f₁` the readout's flip probabilities). This is what a chip's calibration numbers
+//! predict, and the estimate hardware papers compare against (an *estimated success
+//! probability*). A run with no error gives the ideal answer, but a run with errors can too (a
+//! phase flip just before a measurement changes nothing it reads, and two flips can cancel), so for
+//! a circuit with one right answer `P(no error)` is about the probability of reading it, usually a
+//! little below. What it leaves out:
+//!
+//! - **Errors that are not Pauli events.** Relaxation pulls a qubit towards `|0⟩`; its twirl is a
+//!   Pauli channel with the same `w_I`, but the real channel's effect depends on the state.
+//! - **Coherent errors adding in amplitude** (above): their twirl adds them in probability.
+//! - **Instructions under a condition**, whose noise only sometimes happens: they are left out.
+//!
+//! Noise on a qubit that no gate, measurement or reset ever touches is left out too: nothing
+//! couples it to the qubits that are read, so no error of its can reach an outcome. (A chip larger
+//! than the program has such spare qubits, idling and relaxing all the while.)
 
 use crate::noise::channel::{pauli_products, Channel};
+use crate::noise::model::{Op, Program};
 
 /// The average fidelity `F̄ = (Σₖ |Tr Kₖ|² + d)/(d(d + 1))` of `channel` against doing nothing.
 /// Derived in the module documentation.
@@ -113,6 +142,42 @@ pub fn pauli_twirl(channel: &Channel) -> Channel {
         .collect();
     Channel::mixture(&weights, products)
         .expect("the weights add up to Σ Tr(K†K)/d = 1 for a channel that exists")
+}
+
+/// The probability that the Pauli twirl of `channel` applies no error: `w_I = Σₖ |Tr Kₖ|²/d²`.
+/// Derived in the module documentation.
+pub fn error_free_probability(channel: &Channel) -> f64 {
+    let operators = channel.operators();
+    let d = operators[0].size() as f64;
+    operators.iter().map(|k| k.trace().norm_sqr()).sum::<f64>() / (d * d)
+}
+
+/// The probability that a run of `program` has no error: every channel's twirl applies none, and
+/// every measurement reads its bit right. Instructions under a condition are left out. Derived in
+/// the module documentation.
+pub fn no_error_probability(program: &Program) -> f64 {
+    let mut used = vec![false; program.num_qubits];
+    for op in &program.ops {
+        match op.split_conditions().1 {
+            Op::Gate { qubits, .. } => qubits.iter().for_each(|&q| used[q] = true),
+            Op::Measure { qubit, .. } | Op::Reset { qubit } => used[*qubit] = true,
+            _ => {}
+        }
+    }
+    program
+        .ops
+        .iter()
+        .map(|op| match op {
+            Op::Noise { channel, qubits } if qubits.iter().any(|&q| used[q]) => {
+                error_free_probability(channel)
+            }
+            Op::Noise { .. } => 1.0,
+            Op::Measure { qubit, .. } => {
+                program.readout[*qubit].map_or(1.0, |r| 1.0 - (r.flip(false) + r.flip(true)) / 2.0)
+            }
+            Op::Gate { .. } | Op::Reset { .. } | Op::When { .. } => 1.0,
+        })
+        .product()
 }
 
 #[cfg(test)]

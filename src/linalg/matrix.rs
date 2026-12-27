@@ -114,6 +114,56 @@ impl Matrix {
         m
     }
 
+    /// The transpose `Mᵀ`: rows made columns, nothing conjugated.
+    pub fn transpose(&self) -> Matrix {
+        let mut m = Matrix::zeros(self.size);
+        for r in 0..self.size {
+            for c in 0..self.size {
+                m.set(c, r, self.at(r, c));
+            }
+        }
+        m
+    }
+
+    /// The determinant, by Gaussian elimination.
+    ///
+    /// Three facts about `det` make it quick to compute: adding a multiple of one row to another
+    /// leaves it alone (`det` is linear in each row and is zero with two equal rows); exchanging
+    /// two rows negates it (the same two facts, applied to `r₁ + r₂` in both places); and for a
+    /// triangular matrix it is the product of the diagonal (expand along the first column, where
+    /// only one entry is not zero). So rows are subtracted until the matrix is upper triangular,
+    /// counting exchanges. Each column's pivot is its largest entry left, which keeps the
+    /// multipliers at most 1 and the rounding small.
+    pub fn determinant(&self) -> Complex {
+        let n = self.size;
+        let mut m = self.clone();
+        let mut det = ONE;
+        for col in 0..n {
+            let pivot = (col..n)
+                .max_by(|&i, &j| m.at(i, col).norm().total_cmp(&m.at(j, col).norm()))
+                .expect("a column has rows left");
+            if m.at(pivot, col) == ZERO {
+                return ZERO;
+            }
+            if pivot != col {
+                for c in 0..n {
+                    m.entries.swap(pivot * n + c, col * n + c);
+                }
+                det = -det;
+            }
+            let p = m.at(col, col);
+            det *= p;
+            for r in col + 1..n {
+                let f = m.at(r, col) / p;
+                for c in col..n {
+                    let v = m.at(r, c) - f * m.at(col, c);
+                    m.set(r, c, v);
+                }
+            }
+        }
+        det
+    }
+
     /// Every entry conjugated, `M*`, not transposed.
     pub fn conjugate(&self) -> Matrix {
         Matrix {

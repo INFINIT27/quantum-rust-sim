@@ -29,7 +29,7 @@ workspace's GPU engine (`../gpu/`), whose `wgpu` is the version the window toolk
 
 - **Toolbar:** load an example, save the program as an example of your own ("Save…"), open a
   module of the language's library (the gates a program takes with `use module.gate`, with their
-  derivations, read only), choose the device (ideal, or a superconducting chip) and the engine
+  derivations, read only), choose the device (ideal, a superconducting chip, or the same chip in a line) and the engine
   (exact, or trajectories with a shots slider, on the CPU or on the GPU), and Run. The GPU is
   looked for in the background when the lab opens; its engine is listed once one is found, with
   the GPU's name in its hover text. It makes the CPU engine's draws from the same seed, so the
@@ -50,6 +50,14 @@ workspace's GPU engine (`../gpu/`), whose `wgpu` is the version the window toolk
     the gate, with each wire marked by the parameter it fills. Stepping over it shows the state
     before and after the whole gate.
   - Outcomes from trajectories carry their standard error.
+  - **On the chip in a line,** which runs only `rz` (free), `rx` and `cz` between neighbours, as a
+    real chip does, every program is fitted to the chip first: placed, routed with swaps,
+    rewritten in those gates. "as fitted to the chip", beside the panel's title, draws the circuit
+    that actually runs (each wire a physical qubit, `Q2: b` for the one holding `b` at the
+    start), a map of the chip with where each program qubit started and ended, and the cost:
+    swaps, gates and depth before and after, and the predicted chance of a run with no error.
+    Grover's search there: 46 swaps, 102 two-qubit gates become 246, and the marked item is
+    nearly lost in the noise.
   - **Experiment:** what the program is about, from its lines starting with `##` (comments to the
     language), in larger text; under it, folded, "How it works", the `#` comment at the top of
     the program; and after a run, each outcome read as one whole number per bit register.
@@ -87,3 +95,5 @@ responsive.
 - A run cannot be cancelled, only waited out.
 - Devices are presets, not a device editor. Device files (not built yet) would let the lab
   load any hardware.
+- On the chip in a line, the step view does not follow the fitted circuit; it follows programs
+  as written, on the other devices.

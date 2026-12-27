@@ -20,13 +20,15 @@ mod tests;
 
 | Path | Job |
 | --- | --- |
-| `support.rs` | Seeded random states and unitaries, full operators built entry by entry, the matrix exponential by its series, and fourth-order Runge–Kutta integration of the master equation. None of it uses the code under test. |
+| `support.rs` | Seeded random states and unitaries (of any size, by Gram–Schmidt), full operators built entry by entry, the matrix exponential by its series, and fourth-order Runge–Kutta integration of the master equation. None of it uses the code under test. |
 | `physics/` | Tests for `src/physics/`. |
 | `linalg/` | Tests for `src/linalg/`. |
 | `circuit/` | Tests for `src/circuit/`. |
 | `noise/` | Tests for `src/noise/`, including the textbook experiments on the exact engine. |
 | `engine/` | Tests for `src/engine/`, including the trajectory engine against the exact one, with and without classical feedback. |
 | `lang/` | Tests for `src/lang/`: the lexer, the parser and the compiler. |
+| `transpile/` | Tests for `src/transpile/`: every step of the back-end against the unitary it started from. |
+| `chip/` | Tests for `src/chip/`: layouts, collisions against exact levels, frequency plans, yield against a Gaussian integral, and shapes compared on a program. |
 
 ## Rules
 

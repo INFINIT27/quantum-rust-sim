@@ -191,3 +191,63 @@ fn one_channel_then_another_is_the_second_applied_to_the_first() {
     ));
     assert!(a.then(&Channel::depolarizing(2, 0.1).unwrap()).is_err());
 }
+
+#[test]
+fn the_weight_on_doing_nothing_fixes_the_average_fidelity() {
+    // Depolarizing noise replaces the state with probability p, and I is one of the d² Paulis it
+    // averages over: no error with probability 1 − p(1 − 1/d²).
+    for (qubits, p) in [(1, 0.03), (2, 0.05)] {
+        let channel = Channel::depolarizing(qubits, p).unwrap();
+        let d = (1usize << qubits) as f64;
+        let w = error_free_probability(&channel);
+        assert!((w - (1.0 - p * (1.0 - 1.0 / (d * d)))).abs() < 1e-14);
+        assert!((average_fidelity(&channel) - (d * w + 1.0) / (d + 1.0)).abs() < 1e-14);
+    }
+    // A turn by θ twirls to a phase flip with probability sin²(θ/2): no error cos²(θ/2).
+    let theta = 0.3;
+    let turn = Channel::unitary(Gate::Rz(theta).matrix()).unwrap();
+    assert!((error_free_probability(&turn) - (theta / 2.0).cos().powi(2)).abs() < 1e-14);
+}
+
+#[test]
+fn a_run_with_no_error_is_a_product_and_is_a_little_below_the_right_answer() {
+    use crate::circuit::Circuit;
+    use crate::engine::{Engine, Exact};
+    use crate::noise::{NoiseModel, ReadoutError};
+    // X, then a bit flip of probability p after each of n further X gates, then a misreading
+    // measurement: n + 1 independent chances of error.
+    // The readout errs the same way from 0 and from 1, so its averaged factor is exact here.
+    let (p, n, f0, f1) = (0.02, 7, 0.02, 0.02);
+    let mut model = NoiseModel::none();
+    model
+        .after_gate(crate::circuit::GateKind::X, Channel::bit_flip(p).unwrap())
+        .unwrap()
+        .readout(0, ReadoutError::new(f0, f1).unwrap());
+    let mut c = Circuit::new(1, 1);
+    for _ in 0..n {
+        c.x(0).unwrap();
+    }
+    c.measure(0, 0).unwrap();
+    let program = model.compile(&c).unwrap();
+    let predicted = no_error_probability(&program);
+    assert!((predicted - (1.0 - p).powi(n) * (1.0 - (f0 + f1) / 2.0)).abs() < 1e-14);
+    // The right answer (n odd: 1) is read when the flips come in even numbers and the readout is
+    // right, or in odd numbers and it is wrong: more often than no error at all, but only by
+    // second-order terms (two flips cancelling).
+    let right = Exact.outcomes(&program).unwrap().probability(1);
+    let even = (1.0 + (1.0 - 2.0 * p).powi(n)) / 2.0;
+    assert!((right - (even * (1.0 - f1) + (1.0 - even) * f0)).abs() < 1e-12);
+    assert!(right > predicted);
+    assert!(right - predicted < 0.01);
+    // A second qubit that nothing touches may idle and relax as it likes: it changes nothing.
+    let mut wide = Circuit::new(2, 1);
+    for instruction in c.instructions() {
+        wide.add(instruction.clone()).unwrap();
+    }
+    let mut program = model.compile(&wide).unwrap();
+    program.ops.push(crate::noise::Op::Noise {
+        channel: Channel::depolarizing(1, 0.5).unwrap(),
+        qubits: vec![1],
+    });
+    assert!((no_error_probability(&program) - predicted).abs() < 1e-14);
+}
