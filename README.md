@@ -59,7 +59,7 @@ what to change there (**Edit here to**), and what lives elsewhere (**Not here**)
 | [`src/lang/`](src/lang/README.md) | The language: lexer, parser, compiler into circuits, and its library of gates (`use fourier.qft`); device files (`.qdev`), the hardware as text |
 | [`tst/`](tst/README.md) | The tests, mirroring `src/` |
 | [`lab/`](lab/README.md) | The quantum lab: a desktop app that edits, draws and runs programs |
-| [`gpu/`](gpu/README.md) | The trajectory engine with its state on the GPU (up to 27 qubits on an RTX 4070 SUPER) |
+| [`gpu/`](gpu/README.md) | The trajectory engine with its state on the GPU (up to 30 qubits on an RTX 4070 SUPER, the state cut into chunks beyond 27) |
 | [`cli/`](cli/README.md) | `qsim`, the command-line runner: a program file on a device file, with any engine; example device files |
 
 ## What it simulates
@@ -109,16 +109,18 @@ SUPER.
 
 | Qubits | Operations | CPU, per trajectory | GPU, per trajectory |
 | --- | --- | --- | --- |
-| 16 | 110 | 4 ms | 11 ms |
-| 20 | 138 | 36 ms | 14 ms |
+| 16 | 110 | 4 ms | 1.5 ms |
+| 20 | 138 | 36 ms | 9.0 ms |
 | 24 | 166 | 1.35 s | 124 ms |
-| 26 | 180 | 8.0 s | 0.57 s |
-| 27 | 187 | 17.4 s | 1.07 s |
-| 28 | 194 | 39 s | (does not fit) |
+| 26 | 180 | 8.0 s | 0.53 s |
+| 27 | 187 | 17.4 s | 1.09 s |
+| 28 | 194 | 39 s | 2.27 s |
+| 30 | 208 | | 9.8 s |
 
 From 24 qubits up, each operation passes over hundreds of megabytes and the time is set by memory
-bandwidth, which the GPU has ten times more of. Below about 20 qubits the CPU is faster: the GPU
-engine waits for a read back at every measurement and noise step. On 2026-11-28, before the
+bandwidth, which the GPU has ten times more of. Below that, what counts is how often the CPU
+waits for the GPU; the GPU engine makes its measurements and noise steps' choices on the card and
+waits once per trajectory, so it wins from about 14 qubits (GPU column measured 2026-12-26). On 2026-11-28, before the
 local-state sum was written separately for one and two qubits, the CPU took 9 ms, 79 ms, 2.1 s and
 51 s at 16, 20, 24 and 28 qubits.
 

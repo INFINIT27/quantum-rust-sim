@@ -24,3 +24,6 @@ quantum-sim = { path = ".." }
 # A window and an immediate-mode UI toolkit (egui), drawing with the GPU or OpenGL. A general tool:
 # it knows nothing about quantum computing. Only `src/app.rs` and `src/main.rs` import it.
 eframe = "0.37"
+# The GPU engine of this workspace (`../gpu`), offered as an engine where a GPU is found. It
+# brings `wgpu`, the same version the window toolkit already builds.
+quantum-gpu = { path = "../gpu" }

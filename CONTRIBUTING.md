@@ -71,8 +71,8 @@ this system, so the code is also the textbook.
   Run in the project root, they cover the whole workspace: the library, the lab app (`lab/`), the
   GPU engine (`gpu/`) and the runner (`cli/`), all default members. Tests that need a GPU, which the
   GitHub runner lacks, are `#[ignore]`d; run them with
-  `cargo test --release -p quantum-gpu -p quantum-run -- --ignored` whenever `gpu/` or `cli/`
-  changes.
+  `cargo test --release -p quantum-gpu -p quantum-run -p quantum-lab -- --ignored` whenever
+  `gpu/`, `cli/` or `lab/` changes.
   The toolchain is pinned in `rust-toolchain.toml`, so every machine lints
   with the same clippy.
   GitHub runs the same five checks on every pull request into `main`

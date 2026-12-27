@@ -43,30 +43,34 @@ the command then exits with status 1.
 the language and a device file, on each engine, up to the largest it holds.
 
 Release build, AMD Ryzen 7 7800X3D (16 threads, 32 GB) and NVIDIA GeForce RTX 4070 SUPER, on
-2026-12-12; time per trajectory (per run, for the exact engine):
+2026-12-12 (the GPU column on 2026-12-26); time per trajectory (per run, for the exact engine):
 
 | Qubits | CPU state | Predicted | Exact | CPU trajectories | GPU trajectories |
 | --- | --- | --- | --- | --- | --- |
-| 2 | 64 B | 0.9048 | 0.9048, 17 µs | 0.898 ± 0.015, 1.1 µs | the same, 0.71 ms |
-| 8 | 4 KiB | 0.6703 | 0.6703, 7.9 ms | 0.641 ± 0.021, 3.5 µs | the same, 1.9 ms |
-| 12 | 64 KiB | 0.5488 | 0.5488, 2.6 s | 0.510 ± 0.021, 54 µs | the same, 3.4 ms |
-| 16 | 1 MiB | 0.4493 | over 12 qubits | 0.411 ± 0.019, 0.66 ms | the same, 3.5 ms |
-| 20 | 16 MiB | 0.3679 | | 0.337 ± 0.016, 12 ms | the same, 6.0 ms |
-| 24 | 256 MiB | 0.3012 | | 0.279 ± 0.014, 0.67 s | the same, 60 ms |
-| 26 | 1 GiB | 0.2725 | | 0.254 ± 0.036, 4.1 s | the same, 0.22 s |
-| 27 | 2 GiB | 0.2592 | | 0.233 ± 0.035, 9.4 s | the same, 0.83 s |
-| 28 | 4 GiB | 0.2466 | | 0.233 ± 0.060 (16 shots, seed 2), 18 s; seed 1, 8 shots: 0.058 ± 0.058 | over 27 qubits |
-| 30 | 16 GiB | 0.2231 | | 0.053 ± 0.053 (8 shots), 78 s | |
+| 2 | 64 B | 0.9048 | 0.9048, 17 µs | 0.898 ± 0.015, 1.1 µs | the same, 0.23 ms |
+| 8 | 4 KiB | 0.6703 | 0.6703, 7.9 ms | 0.641 ± 0.021, 3.5 µs | the same, 0.40 ms |
+| 12 | 64 KiB | 0.5488 | 0.5488, 2.6 s | 0.510 ± 0.021, 54 µs | the same, 0.51 ms |
+| 16 | 1 MiB | 0.4493 | over 12 qubits | 0.411 ± 0.019, 0.66 ms | the same, 0.89 ms |
+| 20 | 16 MiB | 0.3679 | | 0.337 ± 0.016, 12 ms | the same, 4.7 ms |
+| 24 | 256 MiB | 0.3012 | | 0.279 ± 0.014, 0.67 s | the same, 55 ms |
+| 26 | 1 GiB | 0.2725 | | 0.254 ± 0.036, 4.1 s | the same, 0.23 s |
+| 27 | 2 GiB | 0.2592 | | 0.233 ± 0.035, 9.4 s | the same, 0.49 s |
+| 28 | 4 GiB | 0.2466 | | 0.233 ± 0.060 (16 shots, seed 2), 18 s; seed 1, 8 shots: 0.058 ± 0.058 | the same (seed 1), 1.04 s |
+| 30 | 16 GiB | 0.2231 | | 0.053 ± 0.053 (8 shots), 78 s | the same, 5.4 s |
 
-400 shots up to 24 qubits, 50 at 26 and 27, 8 at 28 and 30 (seed 1 unless stated). What it shows:
+400 shots up to 24 qubits, 50 at 26 and 27, 8 at 28 and 30 (seed 1 unless stated). Before
+2026-12-26 the GPU stopped at 27 qubits, and waited for the card at every measurement and noise
+step (3.5 ms at 16 qubits); it now cuts a larger state into chunks, and waits once per run.
+What it shows:
 
 - **Every engine agrees with the prediction** within five standard errors at every size, and the
   GPU makes exactly the CPU engine's draws, so it prints the same estimates.
 - **Each qubit doubles the cost** once the state is past the caches: the CPU from 20 qubits on
   (12 ms, then 0.67 s at 24 and 78 s at 30, where one state is half the machine's memory), the
   exact engine four times over per qubit (`4ⁿ`: 2.6 s at 12, its limit).
-- **The GPU wins from about 20 qubits** (11 to 19 times faster from 24 to 27) and loses below 16,
-  where each step's wait for the card costs more than the step.
+- **The GPU wins from about 18 qubits** (12 to 19 times faster from 24 to 27, 18 and 14 times at
+  28 and 30) and loses below, where one wait for the card per run, a fraction of a millisecond,
+  costs more than the run on the CPU.
 - **One seed, sizes that move together:** with seed 1 every estimate is a little low, with seed 3
   every one a little high. The sizes share their random streams, so their errors are not
   independent. Comparing seeds, not sizes, shows the scatter.

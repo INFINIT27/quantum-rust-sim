@@ -315,6 +315,16 @@ impl Default for LabApp {
     }
 }
 
+impl LabApp {
+    /// The app as it opens: [`LabApp::default`], and a GPU looked for in the background, so the
+    /// GPU engine is offered once one is found. (`default` alone does not look, for tests.)
+    pub fn new() -> Self {
+        let mut app = LabApp::default();
+        app.lab.find_gpu();
+        app
+    }
+}
+
 impl eframe::App for LabApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.lab.busy() {
@@ -681,12 +691,19 @@ fn toolbar(
             .selected_text(engine.name())
             .show_ui(ui, |ui| {
                 for choice in EngineChoice::ALL {
+                    let hover = match (choice, lab.gpu_name()) {
+                        (EngineChoice::Gpu, None) => continue,
+                        (EngineChoice::Gpu, Some(name)) => {
+                            format!("{} On this machine: {name}.", choice.description())
+                        }
+                        _ => choice.description().to_string(),
+                    };
                     ui.selectable_value(&mut engine, choice, choice.name())
-                        .on_hover_text(choice.description());
+                        .on_hover_text(hover);
                 }
             });
         lab.set_engine(engine);
-        if engine == EngineChoice::Trajectories {
+        if engine.takes_shots() {
             let mut shots = lab.shots();
             ui.add(
                 egui::Slider::new(&mut shots, 1..=MAX_SHOTS)

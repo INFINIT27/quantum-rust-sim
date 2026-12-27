@@ -26,15 +26,30 @@ pub const APPLY_WORKGROUP_SIZE: u32 = 256;
 /// two.
 pub const REDUCE_WORKGROUP_SIZE: u32 = 64;
 
-/// How many workgroups every sum is cut into, whatever the state's size.
+/// The most workgroups a sum is cut into: a sum over fewer terms takes one workgroup per
+/// `REDUCE_WORKGROUP_SIZE` of them.
 ///
 /// **Why this value:** `4096 · 64 = 2¹⁸` threads, so a 28-qubit state gives each thread 1024 terms
 /// to add in `f32`: few enough that their rounding (about `1024 · 6·10⁻⁸` relative at worst) stays
-/// far below anything a run could notice, and enough threads to fill a large GPU. The partial sums
-/// read back are `4096 · 10` complex numbers, 320 KiB.
+/// far below anything a run could notice, and enough threads to fill a large GPU. A large
+/// state's partial sums are then `4096 · 10` complex numbers, 320 KiB.
 ///
-/// **Used by:** `kernels.rs` and `kernels.wgsl`'s `reduce`.
+/// **Used by:** `kernels.rs` (how many workgroups a sum takes) and `kernels.wgsl`'s `reduce` and
+/// `decide`.
 ///
-/// **If it changes:** fewer gives each thread more terms and more rounding; more makes every read
-/// back longer.
+/// **If it changes:** fewer gives each thread of a large sum more terms and more rounding; more
+/// makes a large sum's read back, and `decide`'s adding up, longer.
 pub const REDUCE_WORKGROUPS: u32 = 4096;
+
+/// How many dispatches one submission to the GPU carries, each with its own parameter slot.
+///
+/// **Why this value:** a gate on a state in `2^s` chunks is up to `2^s` dispatches (8 for 30
+/// qubits on a GPU that binds 2 GiB), and a test that cuts a small state into many tiny chunks
+/// needs more. 256 slots of 256 bytes is 64 KiB of uniform buffer, small on any GPU.
+///
+/// **Used by:** `kernels.rs`: the parameter buffer's size, and how a long list of dispatches is cut
+/// into submissions.
+///
+/// **If it changes:** fewer only splits long lists into more submissions (slower, same results);
+/// the buffer grows by one slot per extra dispatch.
+pub const PARAM_SLOTS: usize = 256;

@@ -111,6 +111,56 @@ fn a_noisy_sampled_run_spreads_the_outcomes_and_reports_its_errors() {
 }
 
 #[test]
+fn the_gpu_engine_without_a_gpu_says_so() {
+    let compiled = quantum_sim::lang::compile(Example::Bell.source()).unwrap();
+    let refused = run_program(&compiled, DevicePreset::Ideal, EngineChoice::Gpu, 10);
+    assert!(refused.unwrap_err().contains("no GPU"));
+}
+
+#[test]
+#[ignore = "needs a GPU: cargo test -p quantum-lab -- --ignored"]
+fn the_gpu_engine_makes_the_trajectory_engines_draws() {
+    // The same seed gives the same draws on the CPU and on the GPU, so teleportation on the noisy
+    // chip gives the same counts, row for row, from either engine.
+    let compiled = quantum_sim::lang::compile(Example::Teleport.source()).unwrap();
+    let device = DevicePreset::Superconducting;
+    let mut gpu = quantum_gpu::GpuTrajectories::new(1, 0).expect("this test needs a GPU");
+    let on_gpu = run_program_on(&compiled, device, EngineChoice::Gpu, 500, Some(&mut gpu));
+    let on_cpu = run_program(&compiled, device, EngineChoice::Trajectories, 500);
+    let (on_gpu, on_cpu) = (on_gpu.unwrap(), on_cpu.unwrap());
+    assert_eq!(on_gpu.outcomes, on_cpu.outcomes);
+    assert!(on_gpu.title.contains("GPU") && on_gpu.title.contains("500 shots"));
+}
+
+#[test]
+#[ignore = "needs a GPU: cargo test -p quantum-lab -- --ignored"]
+fn the_lab_finds_the_gpu_and_runs_on_it() {
+    // Until the GPU is found, the lab does not name it; once found, a run on it reports.
+    let mut lab = Lab::new();
+    assert_eq!(lab.gpu_name(), None);
+    lab.find_gpu();
+    let started = Instant::now();
+    while lab.gpu_name().is_none() {
+        assert!(started.elapsed() < Duration::from_secs(60), "no GPU found");
+        lab.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!lab.busy());
+    lab.set_source(Example::Bell.source().to_string());
+    lab.set_engine(EngineChoice::Gpu);
+    lab.set_shots(200);
+    lab.run();
+    finish(&mut lab);
+    let report = lab.result().unwrap().as_ref().unwrap();
+    // The ideal Bell pair reads only 00 and 11.
+    assert_eq!(report.rows.len(), 2);
+    assert_eq!(
+        report.outcomes.probability(0b01) + report.outcomes.probability(0b10),
+        0.0
+    );
+}
+
+#[test]
 fn what_the_engine_refuses_comes_back_as_a_message() {
     // Eleven qubits, all measured: more measurement histories than the exact engine allows.
     let source = "qubit q[11]\nbit m[11]\nq.h\nq => m";

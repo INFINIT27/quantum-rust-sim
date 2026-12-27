@@ -15,6 +15,13 @@
 //! Runs go one after another, each using the whole GPU, and their results are added in order: the
 //! same seed gives the same result every time.
 //!
+//! # Choices made on the GPU
+//!
+//! The draws are made here, on the CPU, in that order; the choices they steer are made on the GPU
+//! from the sums they need, by the rules below (`crate::kernels`, "Waiting only where the CPU must
+//! know"). The record of classical bits stays on the GPU too, and is read only before an
+//! instruction with a condition, which must know it, and at the end of each run, for its outcome.
+//!
 //! # Renormalising as it goes
 //!
 //! The CPU engine keeps the state at norm one and reads probabilities straight off it. In `f32`
@@ -28,7 +35,7 @@ use std::collections::BTreeMap;
 
 use quantum_sim::engine::{Engine, Estimate, Outcomes};
 use quantum_sim::noise::{Form, Op, Program};
-use quantum_sim::{Complex, Error, Matrix, Pauli, PauliProduct};
+use quantum_sim::{Error, Matrix, PauliProduct};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 
@@ -44,6 +51,10 @@ pub struct GpuTrajectories {
     pub shots: usize,
     /// The seed every run's random stream comes from.
     pub seed: u64,
+    /// The qubits of one chunk of the state, or `None` for as few chunks as the GPU allows
+    /// (`crate::kernels`). Smaller chunks give the same physics, cut over more buffers: for tests
+    /// that compare the two.
+    pub chunk_qubits: Option<usize>,
 }
 
 /// What a GPU run gives.
@@ -62,6 +73,7 @@ impl GpuTrajectories {
             gpu: Gpu::new()?,
             shots,
             seed,
+            chunk_qubits: None,
         })
     }
 
@@ -92,7 +104,33 @@ impl GpuTrajectories {
                 });
             }
         }
-        let state = self.gpu.state(program.num_qubits)?;
+        let n = program.num_qubits;
+        let state = match self.chunk_qubits {
+            Some(l) => self
+                .gpu
+                .state_in_chunks(n, l.min(n).min(self.gpu.max_chunk_qubits()))?,
+            None => self.gpu.state(n)?,
+        };
+        // Every state-dependent noise step's operators, once for the whole run, and where each
+        // op's are.
+        let mut channels: Vec<&[Matrix]> = Vec::new();
+        let mut at = Vec::with_capacity(program.ops.len());
+        for op in &program.ops {
+            let (_, op) = op.split_conditions();
+            at.push(match op {
+                Op::Noise { channel, .. } => match channel.form() {
+                    Form::Kraus(operators) => {
+                        channels.push(operators);
+                        Some(channels.len() - 1)
+                    }
+                    Form::Mixture { .. } => None,
+                },
+                _ => None,
+            });
+        }
+        let firsts = state.load_operators(&channels);
+        let operators: Vec<Option<(usize, usize)>> =
+            at.iter().map(|c| c.map(|c| firsts[c])).collect();
         let mut counts = BTreeMap::new();
         let mut sums = vec![0.0; observables.len()];
         let mut squares = vec![0.0; observables.len()];
@@ -100,7 +138,7 @@ impl GpuTrajectories {
             if i > 0 {
                 state.set_to_zero();
             }
-            let outcome = self.one_run(program, &state, i as u64);
+            let outcome = self.one_run(program, &state, &operators, i as u64);
             *counts.entry(outcome).or_insert(0) += 1;
             for (o, observable) in observables.iter().enumerate() {
                 let x = state.expectation(observable);
@@ -133,15 +171,26 @@ impl GpuTrajectories {
         })
     }
 
-    /// Run `index` on `state`, which starts at `|0…0⟩`: its recorded outcome.
-    fn one_run(&self, program: &Program, state: &GpuState, index: u64) -> u64 {
+    /// Run `index` on `state`, which starts at `|0…0⟩`: its recorded outcome. `operators` says
+    /// where each state-dependent noise step's operators are on the GPU.
+    fn one_run(
+        &self,
+        program: &Program,
+        state: &GpuState,
+        operators: &[Option<(usize, usize)>],
+        index: u64,
+    ) -> u64 {
         let mut rng = ChaCha8Rng::seed_from_u64(self.seed);
         rng.set_stream(index);
-        let mut outcome = 0u64;
-        for op in &program.ops {
+        // The record as last read from the GPU, while no measurement has changed it since.
+        let mut known = Some(0u64);
+        for (op, at) in program.ops.iter().zip(operators) {
             let (conditions, op) = op.split_conditions();
-            if !conditions.iter().all(|c| c.holds(outcome)) {
-                continue;
+            if !conditions.is_empty() {
+                let record = *known.get_or_insert_with(|| state.record());
+                if !conditions.iter().all(|c| c.holds(record)) {
+                    continue;
+                }
             }
             match op {
                 Op::Gate { matrix, qubits } => state.apply(matrix, qubits),
@@ -156,30 +205,21 @@ impl GpuTrajectories {
                             state.apply(&unitaries[k], qubits);
                         }
                     }
-                    Form::Kraus(operators) => {
-                        apply_one_of(state, operators, qubits, rng.gen::<f64>());
+                    Form::Kraus(_) => {
+                        let at = at.expect("every Kraus channel's operators are loaded");
+                        state.apply_one_of(at, qubits, rng.gen::<f64>());
                     }
                 },
                 Op::Measure { qubit, bit } => {
-                    let truth = measure(state, *qubit, rng.gen::<f64>());
-                    let u = rng.gen::<f64>();
-                    let recorded = program.readout[*qubit].map_or(truth, |r| r.record(truth, u));
-                    let mask = 1u64 << bit;
-                    outcome = if recorded {
-                        outcome | mask
-                    } else {
-                        outcome & !mask
-                    };
+                    let draws = [rng.gen::<f64>(), rng.gen::<f64>()];
+                    state.measure(*qubit, *bit, draws, program.readout[*qubit]);
+                    known = None;
                 }
-                Op::Reset { qubit } => {
-                    if measure(state, *qubit, rng.gen::<f64>()) {
-                        state.apply(&Pauli::X.matrix(), &[*qubit]);
-                    }
-                }
+                Op::Reset { qubit } => state.reset(*qubit, rng.gen::<f64>()),
                 Op::When { .. } => unreachable!("`split_conditions` takes off every condition"),
             }
         }
-        outcome
+        known.unwrap_or_else(|| state.record())
     }
 }
 
@@ -194,53 +234,6 @@ fn choose(weights: &[f64], u: f64) -> usize {
         }
     }
     weights.len() - 1
-}
-
-/// Measure `qubit` given a uniform draw `u`, collapsing the state to norm one. See the module
-/// documentation: `P(1) = σ₁₁/(σ₀₀ + σ₁₁)`, then the kept half is divided by `√σ_outcome`.
-fn measure(state: &GpuState, qubit: usize, u: f64) -> bool {
-    let sigma = state.local_state(&[qubit]);
-    let (p0, p1) = (sigma.at(0, 0).re, sigma.at(1, 1).re);
-    let outcome = u < p1 / (p0 + p1);
-    let s = Complex::new(1.0 / (if outcome { p1 } else { p0 }).sqrt(), 0.0);
-    let zero = Complex::new(0.0, 0.0);
-    let keep = if outcome { [zero, s] } else { [s, zero] };
-    state.apply(&Matrix::diagonal(&keep), &[qubit]);
-    outcome
-}
-
-/// Apply one of a channel's operators, chosen with probability `Tr(Kₖ†Kₖσ)/Tr σ`, then
-/// renormalise: the module documentation. As the CPU engine's `State::apply_one_of`.
-fn apply_one_of(state: &GpuState, operators: &[Matrix], qubits: &[usize], u: f64) {
-    let sigma = state.local_state(qubits);
-    let norm = sigma.trace().re;
-    let weight = |k: &Matrix| trace_of_product(&(&k.adjoint() * k), &sigma);
-    let mut total = 0.0;
-    let mut choice = None;
-    let mut last_possible = 0;
-    for (index, k) in operators.iter().enumerate() {
-        let w = weight(k);
-        if w > 0.0 {
-            last_possible = index;
-        }
-        total += w;
-        if choice.is_none() && u * norm < total {
-            choice = Some((index, w));
-        }
-    }
-    let (index, w) = choice.unwrap_or_else(|| (last_possible, weight(&operators[last_possible])));
-    let renormalised = operators[index].scaled(Complex::new(1.0 / w.sqrt(), 0.0));
-    state.apply(&renormalised, qubits);
-}
-
-/// `Re Tr(A·B)` for two small matrices.
-fn trace_of_product(a: &Matrix, b: &Matrix) -> f64 {
-    let n = a.size();
-    (0..n)
-        .flat_map(|i| (0..n).map(move |j| (i, j)))
-        .map(|(i, j)| a.at(i, j) * b.at(j, i))
-        .sum::<Complex>()
-        .re
 }
 
 impl Engine for GpuTrajectories {

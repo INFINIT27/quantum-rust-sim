@@ -10,6 +10,10 @@
 //! window stays responsive meanwhile, so the program can be read and edited. [`Lab::poll`]
 //! collects the result when it is ready. One run at a time: [`Lab::run`] does nothing while one
 //! is going.
+//!
+//! The GPU engine is opened once, on a thread of its own when the app starts ([`Lab::find_gpu`]):
+//! finding a GPU and compiling its kernels takes a moment, and is never worth doing again. The
+//! engine is offered only once a GPU is found, and every run after uses the same one.
 
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,6 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
 
+use quantum_gpu::GpuTrajectories;
 use quantum_sim::lang::{self, Compiled};
 use quantum_sim::{Circuit, Engine, Error, Exact, Outcomes, Trajectories};
 
@@ -37,17 +42,21 @@ pub enum EngineChoice {
     /// Random pure-state runs, one per shot: probabilities with a standard error, up to 30
     /// qubits.
     Trajectories,
+    /// The same runs with the state on the GPU: the same draws from the same seed, so the same
+    /// counts, and faster from about 15 qubits.
+    Gpu,
 }
 
 impl EngineChoice {
     /// Every engine, in the order the lab lists them.
-    pub const ALL: [Self; 2] = [Self::Exact, Self::Trajectories];
+    pub const ALL: [Self; 3] = [Self::Exact, Self::Trajectories, Self::Gpu];
 
     /// The engine's name in the lab.
     pub fn name(self) -> &'static str {
         match self {
             Self::Exact => "Exact (density matrix)",
             Self::Trajectories => "Trajectories (shots)",
+            Self::Gpu => "Trajectories on the GPU (shots)",
         }
     }
 
@@ -62,7 +71,17 @@ impl EngineChoice {
                 "One random run of the state per shot; each probability comes with its standard \
                  error. Up to 30 qubits."
             }
+            Self::Gpu => {
+                "The trajectory engine with the state on the GPU: the same draws, so the same \
+                 counts. Faster from about 15 qubits, slower below, where waiting for the card \
+                 costs more than the run. Up to 30 qubits, as the GPU's memory allows."
+            }
         }
+    }
+
+    /// Whether the engine samples shots, so a run states how many.
+    pub fn takes_shots(self) -> bool {
+        self != Self::Exact
     }
 }
 
@@ -186,12 +205,24 @@ pub fn numbers(key: u64, registers: &[(String, Vec<(usize, u32)>)]) -> String {
 }
 
 /// Run `compiled` on `device` with `engine` (taking `shots` shots for trajectories), and report.
-/// Errors, as a message, when the device or the engine refuses the program.
+/// Errors, as a message, when the device or the engine refuses the program. The GPU engine needs
+/// a GPU, which [`run_program_on`] is given; here it is refused.
 pub fn run_program(
     compiled: &Compiled,
     device: DevicePreset,
     engine: EngineChoice,
     shots: usize,
+) -> Result<Report, String> {
+    run_program_on(compiled, device, engine, shots, None)
+}
+
+/// [`run_program`], with the GPU engine that [`EngineChoice::Gpu`] runs on, if one was found.
+pub fn run_program_on(
+    compiled: &Compiled,
+    device: DevicePreset,
+    engine: EngineChoice,
+    shots: usize,
+    gpu: Option<&mut GpuTrajectories>,
 ) -> Result<Report, String> {
     let started = Instant::now();
     let circuit: &Circuit = &compiled.circuit;
@@ -206,14 +237,18 @@ pub fn run_program(
             seed: TRAJECTORY_SEED,
         }
         .outcomes(&program),
+        EngineChoice::Gpu => {
+            let gpu = gpu.ok_or("no GPU was found on this machine")?;
+            (gpu.shots, gpu.seed) = (shots, TRAJECTORY_SEED);
+            gpu.outcomes(&program)
+        }
     }
     .map_err(|e| e.to_string())?;
     let (rows, hidden) = report(&outcomes, &compiled.bit_names, MAX_OUTCOME_ROWS);
-    let title = match engine {
-        EngineChoice::Exact => format!("{}, {}", engine.name(), device.name()),
-        EngineChoice::Trajectories => {
-            format!("{}, {} shots, {}", engine.name(), shots, device.name())
-        }
+    let title = if engine.takes_shots() {
+        format!("{}, {} shots, {}", engine.name(), shots, device.name())
+    } else {
+        format!("{}, {}", engine.name(), device.name())
     };
     let on_device = if program.seconds > 0.0 {
         format!(", {} on the device", seconds_label(program.seconds))
@@ -244,6 +279,29 @@ type Pending = Job<Report>;
 /// Where the job working out the snapshots leaves them.
 type StepsPending = Job<Vec<Snapshot>>;
 
+/// The GPU engine, shared with the thread that opens it and the runs that use it.
+type GpuSlot = Arc<Mutex<GpuStatus>>;
+
+/// Whether the lab has a GPU engine.
+enum GpuStatus {
+    /// Not looked for yet, or being looked for.
+    Unknown,
+    /// Found and opened, with the GPU's name.
+    Found(String, Box<GpuTrajectories>),
+    /// Looked for and not found, with why.
+    Absent(String),
+}
+
+impl std::fmt::Debug for GpuStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            GpuStatus::Unknown => write!(f, "Unknown"),
+            GpuStatus::Found(name, _) => write!(f, "Found({name:?})"),
+            GpuStatus::Absent(why) => write!(f, "Absent({why:?})"),
+        }
+    }
+}
+
 /// A job's result, if it has finished. A poisoned lock means the job's thread panicked while
 /// holding it, which is reported as a result too.
 fn take<T>(pending: &Option<Job<T>>) -> Option<Result<T, String>> {
@@ -268,6 +326,9 @@ pub struct Lab {
     steps_pending: Option<StepsPending>,
     steps_generation: Arc<AtomicU64>,
     selected_step: Option<usize>,
+    gpu: GpuSlot,
+    gpu_name: Option<String>,
+    looking_for_gpu: bool,
 }
 
 impl Default for Lab {
@@ -292,6 +353,9 @@ impl Lab {
             steps_pending: None,
             steps_generation: Arc::new(AtomicU64::new(0)),
             selected_step: None,
+            gpu: Arc::new(Mutex::new(GpuStatus::Unknown)),
+            gpu_name: None,
+            looking_for_gpu: false,
         };
         lab.set_source(Example::ALL[0].source().to_string());
         lab
@@ -426,6 +490,32 @@ impl Lab {
         self.compiled.is_ok() && self.pending.is_none()
     }
 
+    /// Look for a GPU on a thread of its own, and open the GPU engine on it if there is one. Call
+    /// once, when the app starts; until it is done, and if no GPU is found, the GPU engine is not
+    /// offered ([`Lab::gpu_name`]).
+    pub fn find_gpu(&mut self) {
+        self.looking_for_gpu = true;
+        let slot = Arc::clone(&self.gpu);
+        thread::spawn(move || {
+            let found = panic::catch_unwind(|| GpuTrajectories::new(1, TRAJECTORY_SEED));
+            let status = match found {
+                Ok(Ok(engine)) => {
+                    GpuStatus::Found(engine.gpu().name().to_string(), Box::new(engine))
+                }
+                Ok(Err(e)) => GpuStatus::Absent(e.to_string()),
+                Err(_) => GpuStatus::Absent("opening the GPU stopped unexpectedly".to_string()),
+            };
+            if let Ok(mut slot) = slot.lock() {
+                *slot = status;
+            }
+        });
+    }
+
+    /// The GPU's name, once [`Lab::find_gpu`] has found one (and [`Lab::poll`] has seen it).
+    pub fn gpu_name(&self) -> Option<&str> {
+        self.gpu_name.as_deref()
+    }
+
     /// Whether a run is going.
     pub fn running(&self) -> bool {
         self.pending.is_some()
@@ -443,10 +533,21 @@ impl Lab {
         let slot = Arc::clone(&pending);
         let (compiled, device, engine, shots) =
             (compiled.clone(), self.device, self.engine, self.shots);
+        let gpu = Arc::clone(&self.gpu);
         thread::spawn(move || {
             // A panic in the simulator must still leave a result, or the lab would wait forever.
             let result = panic::catch_unwind(AssertUnwindSafe(|| {
-                run_program(&compiled, device, engine, shots)
+                if engine != EngineChoice::Gpu {
+                    return run_program(&compiled, device, engine, shots);
+                }
+                let mut status = gpu
+                    .lock()
+                    .map_err(|_| "the GPU engine stopped unexpectedly")?;
+                let engine_on = match &mut *status {
+                    GpuStatus::Found(_, engine) => Some(&mut **engine),
+                    _ => None,
+                };
+                run_program_on(&compiled, device, engine, shots, engine_on)
             }))
             .unwrap_or_else(|_| Err("the run stopped unexpectedly".to_string()));
             if let Ok(mut slot) = slot.lock() {
@@ -458,7 +559,7 @@ impl Lab {
 
     /// Whether a run or the snapshots are being worked out, so the window should keep polling.
     pub fn busy(&self) -> bool {
-        self.running() || self.working_out_steps()
+        self.running() || self.working_out_steps() || self.looking_for_gpu
     }
 
     /// Collect a finished run's result and finished snapshots. Call once a frame; does nothing
@@ -467,6 +568,18 @@ impl Lab {
         if let Some(result) = take(&self.pending) {
             self.result = Some(result);
             self.pending = None;
+        }
+        if self.looking_for_gpu {
+            if let Ok(status) = self.gpu.try_lock() {
+                match &*status {
+                    GpuStatus::Unknown => {}
+                    GpuStatus::Found(name, _) => {
+                        self.gpu_name = Some(name.clone());
+                        self.looking_for_gpu = false;
+                    }
+                    GpuStatus::Absent(_) => self.looking_for_gpu = false,
+                }
+            }
         }
         if let Some(steps) = take(&self.steps_pending) {
             self.steps = Some(steps);

@@ -1,7 +1,8 @@
 # `lab/` — the quantum lab, a desktop app
 
 > **Purpose:** A window to write a program in the `quantum-sim` language, see its circuit drawn as
-> it is typed, and run it, ideal or on a noisy superconducting chip, with either engine.
+> it is typed, and run it, ideal or on a noisy superconducting chip, on the exact engine or by
+> trajectories (on the CPU, or on the GPU where there is one).
 > **Edit here to:** change the app: its window, its examples, its device presets, how circuits
 > and results are drawn.
 > **Not here:** the simulator and the language, in [`../src/`](../src/README.md). The app only
@@ -12,14 +13,15 @@ cargo run --release -p quantum-lab
 ```
 
 A crate of its own in the workspace (`../Cargo.toml`), so the library keeps its general-tools-only
-dependencies and only the app brings a window toolkit (`eframe`). It is a default member, so
+dependencies and only the app brings a window toolkit (`eframe`). It runs on the GPU through the
+workspace's GPU engine (`../gpu/`), whose `wgpu` is the version the window toolkit builds anyway. It is a default member, so
 `cargo test`, `cargo clippy` and `cargo doc` in the project root cover it.
 
 ## What lives here
 
 | Path | Job |
 | --- | --- |
-| `Cargo.toml` | The crate: `quantum-sim` by path, and `eframe`. |
+| `Cargo.toml` | The crate: `quantum-sim` and `quantum-gpu` by path, and `eframe`. |
 | [`src/`](src/README.md) | The model (program, diagram, devices, examples, runs) and the window. |
 | [`tst/`](tst/README.md) | The tests, mirroring `src/`. |
 
@@ -28,7 +30,11 @@ dependencies and only the app brings a window toolkit (`eframe`). It is a defaul
 - **Toolbar:** load an example, save the program as an example of your own ("Save…"), open a
   module of the language's library (the gates a program takes with `use module.gate`, with their
   derivations, read only), choose the device (ideal, or a superconducting chip) and the engine
-  (exact, or trajectories with a shots slider), and Run.
+  (exact, or trajectories with a shots slider, on the CPU or on the GPU), and Run. The GPU is
+  looked for in the background when the lab opens; its engine is listed once one is found, with
+  the GPU's name in its hover text. It makes the CPU engine's draws from the same seed, so the
+  same counts: a 22-qubit GHZ state, 2000 shots, took 19.5 s on an RTX 4070 SUPER and 282 s on the
+  CPU (2026-12-26). Below about 15 qubits the CPU is faster.
 - **Saved examples:** listed under "Saved" at the end of the examples menu, each with a Delete
   button that asks first. Each is a `.qsim` file, named after the example, in the lab's folder in
   the user's application data (`%APPDATA%\quantum-lab\examples` on Windows,
