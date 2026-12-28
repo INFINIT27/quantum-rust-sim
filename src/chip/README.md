@@ -21,7 +21,7 @@ levels that line up, or they stop being two separate qubits.
 | `mod.rs` | `design(layout, spec)`: plan and build the device; `Design`; `typical_transmon()`, the figures of a typical chip. |
 | `constants.rs` | The tunable values below. |
 | `layout.rs` | `Shape` (line, ring, grid, heavy hexagon) and `Layout`: couplers, positions, neighbours, pairs that share a neighbour (`next_nearest`); `Layout::for_qubits`, the smallest of a shape with enough qubits. |
-| `plan.rs` | `ChipSpec`; `check` (collisions between coupled qubits at `|Δ|`, `|Δ + α|`, `|Δ − α|`, and between qubits coupled through a shared neighbour, derived by eliminating it; every coupler's `ZZ`; the margin); `colour` and `reach` (distance-two colouring with the smallest reach, then the fewest colours, by backtracking); `plan` (the search over spacings and colour orders); `fabrication_yield` (Gaussian scatter by Box–Muller, derived); `device`. |
+| `plan.rs` | `ChipSpec`; `check` (collisions between coupled qubits at `|Δ|`, `|Δ + α|`, `|Δ − α|`, and between qubits coupled through a shared neighbour, derived by eliminating it; every coupler's `ZZ`; the margin); `colour` and `reach` (distance-two colouring with the smallest reach, then the fewest colours, by backtracking); `plan` (the search over spacings and colour orders); `fabrication_yield` (Gaussian scatter by Box–Muller, derived); `made` (one chip as made, each frequency off its plan by a Gaussian draw, the draw `fabrication_yield` makes); `Check::tightest` (the pair whose gap sets the margin); `device`. |
 
 ## Constants
 
@@ -57,8 +57,9 @@ chip's calibration.
 
 - **Grids crowd their frequencies.** A grid's qubits have four neighbours and pairs across a square
   share two, so the best colouring needs five to eight colours, packed into the room the `ZZ`
-  budget leaves: 16 qubits on a grid keep 25 MHz of margin and work 7% of the time with 20 MHz of
-  scatter, where a heavy hexagon keeps 55 MHz and works 79% of the time. That is why heavy
+  budget leaves. With the typical chip and 20 MHz of scatter, a grid of 16 keeps 42 MHz of
+  margin and works 45% of the time, and one of 30 keeps 27 MHz and works 2.5% of the time, where
+  heavy hexagons of 16 and 27 keep 77 MHz and work 97% and 95% of the time. That is why heavy
   hexagons are used on chips like these, and why tunable couplers (not built here) are used for
   grids.
 - **Fixed frequencies and fixed couplers only.** No tunable qubits, no tunable couplers that switch

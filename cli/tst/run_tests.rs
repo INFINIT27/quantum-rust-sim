@@ -17,6 +17,8 @@ fn options(engine: EngineChoice, expect: &[&str]) -> Options {
         program: PathBuf::from("bell.qsim"),
         device: None,
         transpile: false,
+        chip: None,
+        circuit: false,
         engine,
         shots: 4000,
         seed: 7,
@@ -290,4 +292,110 @@ fn a_program_fitted_to_a_line_prints_what_it_cost_and_computes_the_same() {
         &options(EngineChoice::Exact, &expect),
     );
     assert!(refused.unwrap_err().contains("chip.qdev"));
+}
+
+/// The printed line that starts with `label`, without the label.
+fn printed<'a>(text: &'a str, label: &str) -> &'a str {
+    text.lines()
+        .find_map(|l| l.strip_prefix(label))
+        .unwrap_or_else(|| panic!("no `{label}` line in\n{text}"))
+}
+
+#[test]
+fn a_designed_chip_prints_a_plan_whose_coupling_follows_from_its_frequencies() {
+    // GHZ on four qubits, on a 2 × 2 grid designed for it. The printed frequencies alone give
+    // each coupler's ZZ again by the physics layer's formula, with the typical chip's coupling
+    // and anharmonicity: the plan printed is the plan the device was built from. On this grid the
+    // couplers' ZZ differ (one pair is detuned past the others, and its ZZ changes sign), so
+    // each must be printed beside its own pair.
+    let ghz = "qubit q[4]\nbit m[4]\nq[0].h\nfor i in 1..4 { q[0].cnot(q[i]) }\nq => m\n";
+    let mut chip = options(EngineChoice::Exact, &[]);
+    chip.chip = Some(quantum_sim::chip::Shape::Grid);
+    chip.transpile = true;
+    let text = run(sources(ghz, None), &chip).unwrap();
+    assert!(text.contains("device   a grid chip of 4 qubits"), "{text}");
+    let freq: Vec<f64> = printed(&text, "freq GHz")
+        .split("  ")
+        .map(|q| q.split_whitespace().last().unwrap().parse::<f64>().unwrap() * 1e9)
+        .collect();
+    let spec = quantum_sim::chip::typical_transmon().unwrap();
+    let zz_line = printed(&text, "ZZ kHz");
+    let mut couplers = 0;
+    for coupler in zz_line.split("  ").map(str::trim).filter(|s| !s.is_empty()) {
+        let (pair, khz) = coupler.split_once(' ').unwrap();
+        let (a, b) = pair.split_once('-').unwrap();
+        let (a, b): (usize, usize) = (a.parse().unwrap(), b.parse().unwrap());
+        let zz = quantum_sim::physics::zz_shift_hz(
+            spec.exchange_hz,
+            freq[a],
+            freq[b],
+            spec.anharmonicity_hz,
+            spec.anharmonicity_hz,
+        )
+        .unwrap();
+        // Printed to 1 MHz in frequency and 1 kHz in ZZ: ZZ moves about 0.3 kHz per MHz here.
+        assert!(
+            (zz / 1e3 - khz.parse::<f64>().unwrap()).abs() < 2.0,
+            "{coupler}"
+        );
+        couplers += 1;
+    }
+    assert_eq!(couplers, 4, "{zz_line}");
+    // The GHZ state survives the chip: 0000 and 1111 are still the likeliest two outcomes.
+    let top: Vec<String> = rows(&text).into_iter().take(2).map(|r| r.0).collect();
+    assert!(top.contains(&"0 0 0 0".to_string()) && top.contains(&"1 1 1 1".to_string()));
+}
+
+#[test]
+fn the_printed_circuit_is_the_fitted_one_in_native_gates_between_coupled_qubits() {
+    // Teleportation on a line of three that runs only rz, rx and cz: every printed gate is one of
+    // those, each cz joins neighbours, and the corrections are printed with their conditions.
+    let teleport = "qubit a, b, c\nbit m[2]\na.ry(0.7)\nb.h.cnot(c)\na.cnot(b).h\n\
+                    a => m[0]; b => m[1]\nwhen m[1] { c.x }\nwhen m[0] { c.z }\n";
+    let line = "qubit 0..3 {}\ngate rz, rx, cz {}\nlink 0, 1\nlink 1, 2\n";
+    let mut fit = options(EngineChoice::Exact, &[]);
+    fit.transpile = true;
+    fit.circuit = true;
+    let text = run(sources(teleport, Some(line)), &fit).unwrap();
+    let count: usize = printed(&text, "circuit (")
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let listed: Vec<&str> = text
+        .lines()
+        .skip_while(|l| !l.starts_with("circuit ("))
+        .skip(1)
+        .take_while(|l| !l.is_empty())
+        .map(|l| l.split_once("  ").unwrap().1)
+        .collect();
+    assert_eq!(listed.len(), count);
+    for entry in &listed {
+        let gate = entry.rsplit(": ").next().unwrap();
+        let name = gate.split(['(', ' ']).next().unwrap();
+        assert!(
+            ["rz", "rx", "cz", "measure", "sync", "wait", "idle"].contains(&name),
+            "{entry}"
+        );
+        if name == "cz" {
+            let on = gate.strip_prefix("cz ").unwrap();
+            assert!(
+                ["Q0, Q1", "Q1, Q0", "Q1, Q2", "Q2, Q1"].contains(&on),
+                "{entry}"
+            );
+        }
+    }
+    assert!(
+        listed.iter().any(|l| l.starts_with("when m[1] = 1: ")),
+        "{listed:?}"
+    );
+    assert!(listed
+        .iter()
+        .any(|l| l.starts_with("measure ") && l.ends_with("=> m[0]")));
+    // Without fitting, the program's own names.
+    let mut plain = options(EngineChoice::Exact, &[]);
+    plain.circuit = true;
+    let text = run(sources(teleport, None), &plain).unwrap();
+    assert!(text.contains("ry(0.7000) a"), "{text}");
 }

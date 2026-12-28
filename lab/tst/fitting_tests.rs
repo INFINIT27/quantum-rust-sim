@@ -44,7 +44,7 @@ fn a_run_on_the_line_runs_the_fitted_circuit_and_says_what_it_cost() {
     let compiled = lang::compile(Example::Bell.source()).unwrap();
     let report = run_program(&compiled, DevicePreset::Line, EngineChoice::Exact, 1).unwrap();
     assert!(
-        report.summary.contains("Fitted to the line"),
+        report.summary.contains("Fitted to the chip"),
         "{}",
         report.summary
     );
@@ -62,4 +62,65 @@ fn a_run_on_the_line_runs_the_fitted_circuit_and_says_what_it_cost() {
     assert!(matches!(lab.steps(), Some(Err(_))));
     lab.set_device(DevicePreset::Superconducting);
     assert!(lab.fit().is_none() && !lab.show_fitted());
+}
+
+#[test]
+fn a_program_runs_on_the_very_designed_chip_it_was_fitted_to() {
+    // Grover's search on a heavy hexagon asked for 4 qubits: the smallest heavy hexagon has a
+    // spare qubit, so the fitted circuit is larger than the program. The fitted circuit computes
+    // what the program does, each cz joins coupled qubits, and a run gives exactly what the
+    // fitted circuit gives on the fit's own device.
+    let settings = crate::chip_design::ChipSettings {
+        shape: quantum_sim::chip::Shape::HeavyHex,
+        qubits: 4,
+        band_hz: [4.8e9, 5.3e9],
+        anharmonicity_hz: -330e6,
+        exchange_hz: 1.8e6,
+        zz_budget_hz: 60e3,
+        scatter_hz: 20e6,
+    };
+    let preset = DevicePreset::Designed(settings);
+    let compiled = lang::compile(Example::Grover.source()).unwrap();
+    let fit = fit(&compiled, preset).unwrap().unwrap();
+    assert!(fit.layout.num_qubits() > compiled.circuit.num_qubits());
+    assert_eq!(fit.transpiled.circuit.num_qubits(), fit.layout.num_qubits());
+    let before = Exact.outcomes(&Program::ideal(&compiled.circuit)).unwrap();
+    let after = Exact
+        .outcomes(&Program::ideal(&fit.transpiled.circuit))
+        .unwrap();
+    for outcome in 0..16 {
+        assert!((before.probability(outcome) - after.probability(outcome)).abs() < 1e-10);
+    }
+    for instruction in fit.transpiled.circuit.instructions() {
+        if let quantum_sim::Instruction::Gate { qubits, .. } = instruction {
+            if let [a, b] = qubits[..] {
+                assert!(fit.layout.coupled(a, b), "{instruction:?}");
+            }
+        }
+    }
+    let report = run_program(&compiled, preset, EngineChoice::Exact, 1).unwrap();
+    let direct = Exact
+        .outcomes(
+            &quantum_sim::NoiseModel::for_device(fit.device.clone())
+                .unwrap()
+                .compile(&fit.transpiled.circuit)
+                .unwrap(),
+        )
+        .unwrap();
+    for outcome in 0..16 {
+        assert_eq!(
+            report.outcomes.probability(outcome),
+            direct.probability(outcome)
+        );
+    }
+    // Noise or not, the marked item is still the likeliest.
+    let best = (0..16)
+        .max_by(|&a, &b| {
+            report
+                .outcomes
+                .probability(a)
+                .total_cmp(&report.outcomes.probability(b))
+        })
+        .unwrap();
+    assert_eq!(best, 0b1011, "{}", report.outcomes.probability(best));
 }

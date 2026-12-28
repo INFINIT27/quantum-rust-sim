@@ -10,7 +10,7 @@
 | `main.rs` | The binary: reads the files the command line names, runs, prints, sets the exit status. |
 | `lib.rs` | The crate, and what it re-exports. |
 | `options.rs` | `parse_args`, `Options`, `EngineChoice`, `USAGE`: the command line in one pass. |
-| `run.rs` | `run` and `Sources`: compile, read the device, run on the engine, print. Why an outcome's standard error is `√(p̂(1 − p̂)/N)` (a binomial count), and how an observable is written. With `--transpile`, the program fitted to the device first, and what that cost printed; observables read where routing left their qubits. |
+| `run.rs` | `run` and `Sources`: compile, read the device, run on the engine, print. Why an outcome's standard error is `√(p̂(1 − p̂)/N)` (a binomial count), and how an observable is written. With `--transpile`, the program fitted to the device first, and what that cost printed; observables read where routing left their qubits. With `--chip`, a chip of that shape designed for the program and its plan printed (frequencies, each coupler's `ZZ`, margin, yield) in place of a device file. With `--circuit`, the circuit that runs listed gate by gate. |
 | `experiment.rs` | `qsim experiment ghz`: how a GHZ state's coherence dies as it grows, from 2 qubits to each engine's limit, against `e^(−n·t/T2)`, derived; why a GHZ state is blind to `ZZ` coupling; each engine timed. Each size's program and device are written as text and read by the language. |
 | `constants.rs` | The defaults below. |
 
@@ -25,6 +25,8 @@
 | `EXPERIMENT_SHOTS` | 400 | Shots per size: a standard error of at most 0.05. |
 | `GHZ_WAIT_S` | 5 µs | With `GHZ_T2_S`, `e^(−0.05·n)`: 0.90 at 2 qubits, 0.22 at 30, never lost in the shot noise. |
 | `GHZ_T2_S` | 100 µs | A typical transmon's `T2`; only the ratio to the wait matters. |
+| `CHIP_SCATTER_HZ` | 20 MHz | How far off a designed chip's frequencies are made when `--chip` reports its yield: a middling fixed-frequency chip. |
+| `CHIP_YIELD_SAMPLES` | 2000 | Chips made to estimate the yield: a standard error of at most 0.011. |
 
 ## Sources
 

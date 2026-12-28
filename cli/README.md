@@ -83,6 +83,71 @@ On small circuits the prediction sits a little below the engine:
 Errors that leave the answer alone (a phase flip just before a measurement, two flips that
 cancel) count against the prediction but not against the run, so it is a little low.
 
+## Designing the chip: `--chip`
+
+`--chip line`, `ring`, `grid` or `heavy-hex` designs a chip for the program in place of a device
+file ([`../src/chip/`](../src/chip/README.md)): a typical fixed-frequency transmon chip, the
+smallest of that shape that holds the program's qubits, with a frequency for every qubit chosen
+so that no two that interact collide. It prints the plan, then fits the program to the chip and
+runs it, as `--transpile` does.
+
+```bash
+cargo run --release -p quantum-run -- lab/src/examples/grover.qsim --chip grid --top 2
+```
+
+```text
+program  lab/src/examples/grover.qsim
+device   a grid chip of 4 qubits, designed (typical transmon)
+chip     4 qubits, 4 couplers, 4 frequencies
+freq GHz Q0 5.133  Q1 5.298  Q2 4.968  Q3 4.803
+ZZ kHz   0-1 52  0-2 52  1-3 -31  2-3 52
+plan     margin 147 MHz before the nearest collision, worst ZZ 52 kHz; yield 1.000 (2000 chips made 20 MHz off)
+engine   exact
+size     4 qubits, 4 bits, 943 instructions
+placed   q[0]→2 q[1]→0 q[2]→1 q[3]→3
+ended    q[0]→1 q[1]→2 q[2]→0 q[3]→3
+fitted   24 swaps; two-qubit gates 102 → 214, one-qubit 58 → 725 (405 turns about Z), depth 104 → 614
+predicted P(no error) = 0.0376, from the device's numbers
+
+outcome (m[0] m[1] m[2] m[3])  probability
+1 1 0 1                        0.1097
+1 1 0 0                        0.0704
+…
+```
+
+- **`freq GHz`:** each qubit's frequency. Neighbours sit about 165 MHz apart: close enough that
+  their always-on `ZZ` stays within the 60 kHz budget, far enough from every collision.
+- **`ZZ kHz`:** each coupler's `ZZ` shift, worked out from the two frequencies by perturbation
+  theory. Qubits 1 and 3 are 495 MHz apart, beyond the anharmonicity (330 MHz), so their `ZZ`
+  changes sign.
+- **`plan`:** the margin before the nearest collision, the worst `ZZ`, and the yield: the
+  fraction of chips that still have no collision when every frequency is made a Gaussian 20 MHz
+  off.
+
+On Grover's search the 2×2 grid needs 24 swaps where a line needs 46, and finds the marked item
+0.110 of the time against 0.093. Larger grids pay for it: their frequencies crowd, so with
+20 MHz of scatter 45% of 16-qubit grids would work as made, and 2.5% of 30-qubit ones, against
+97% and 95% of heavy hexagons.
+
+## Printing the circuit: `--circuit`
+
+`--circuit` lists the circuit that runs, one instruction a line: after fitting, on the chip's own
+qubits `Q0`, `Q1`, …, in its native gates, with every swap already written out; otherwise on the
+program's own names. Angles are in radians.
+
+```text
+circuit (28 instructions)
+ 1  rz(1.5708) Q1
+ 2  rx(1.5708) Q1
+ 3  rz(1.5708) Q1
+…
+10  cz Q1, Q2
+…
+22  measure Q1 => m1
+…
+26  when m1 = 1: rx(-3.1416) Q2
+```
+
 ## The GHZ experiment: how far it goes
 
 `qsim experiment ghz` prepares a GHZ state of `n` qubits, lets every qubit dephase for 5 µs with

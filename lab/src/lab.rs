@@ -26,7 +26,7 @@ use std::time::Instant;
 
 use quantum_gpu::GpuTrajectories;
 use quantum_sim::lang::{self, Compiled};
-use quantum_sim::{Circuit, Engine, Error, Exact, Outcomes, Trajectories};
+use quantum_sim::{Circuit, Engine, Error, Exact, NoiseModel, Outcomes, Trajectories};
 
 use crate::constants::{
     DEFAULT_SHOTS, MAX_OUTCOME_ROWS, MAX_SHOTS, STEP_VIEW_MAX_QUBITS, TRAJECTORY_SEED,
@@ -233,9 +233,13 @@ pub fn run_program_on(
     let circuit: &Circuit = fitted
         .as_ref()
         .map_or(&compiled.circuit, |f| &f.transpiled.circuit);
-    let model = device
-        .noise_model(circuit.num_qubits())
-        .map_err(|e| e.to_string())?;
+    // A fitted circuit runs on the very chip it was fitted to (a designed chip may have spare
+    // qubits, so its size is not the program's).
+    let model = match &fitted {
+        Some(f) => NoiseModel::for_device(f.device.clone()),
+        None => device.noise_model(circuit.num_qubits()),
+    }
+    .map_err(|e| e.to_string())?;
     let program = model.compile(circuit).map_err(|e| e.to_string())?;
     let outcomes = match engine {
         EngineChoice::Exact => Exact.outcomes(&program),

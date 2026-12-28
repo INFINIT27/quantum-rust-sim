@@ -16,6 +16,15 @@
 //! "reads 0". A custom gate is a tall box from its highest wire to its lowest, its name in the
 //! middle and each of its qubits' parameter names at the left edge, on that qubit's wire.
 //!
+//! # The chip design window
+//!
+//! The Chip design window draws a chip as a layout tool draws a silicon design: each qubit where it
+//! sits, shaded from blue at the bottom of the frequency band to orange at the top, its frequency
+//! under it; each coupler a line labelled with its `ZZ` shift. The pair whose gap sets the margin
+//! is marked; on a chip as made, every collision is drawn in red where it happens (a coupler, or a
+//! dashed line between two qubits that collide through a neighbour). The model is in
+//! [`crate::chip_design`].
+//!
 //! # Hiding comments
 //!
 //! The editor can show the program without its comments ([`without_comments`]), to read the code
@@ -28,6 +37,7 @@ use eframe::egui;
 use quantum_sim::lang::library;
 
 use crate::calculator::{parse, Calculation};
+use crate::chip_design::{design_view, made_chip, shade, ChipSettings, DesignView};
 use crate::constants::{
     ABOUT_FONT_PX, BARRIER_DASH_PX, BARRIER_GAP_PX, BAR_WIDTH_PX, BOX_HEIGHT_PX, BOX_PADDING_PX,
     BOX_ROUNDING_PX, CHANGE_TOLERANCE, CLASSICAL_HALF_GAP_PX, COLUMN_GAP_PX, COLUMN_MIN_PX,
@@ -37,6 +47,11 @@ use crate::constants::{
     WIRE_NOTE_FONT_PX, WIRE_SPACING_PX,
 };
 use crate::constants::{CALCULATOR_ANSWER_ROWS, CALCULATOR_SHOTS, SC_TWO_QUBIT_INFIDELITY};
+use crate::constants::{
+    CHIP_DESIGN_ANHARMONICITY_RANGE_HZ, CHIP_DESIGN_BAND_RANGE_HZ, CHIP_DESIGN_EXCHANGE_RANGE_HZ,
+    CHIP_DESIGN_MAX_QUBITS, CHIP_DESIGN_QUBIT_RADIUS_PX, CHIP_DESIGN_SCATTER_RANGE_HZ,
+    CHIP_DESIGN_SPACING_PX, CHIP_DESIGN_ZZ_BUDGET_RANGE_HZ,
+};
 use crate::constants::{CHIP_QUBIT_RADIUS_PX, CHIP_QUBIT_SPACING_PX};
 use crate::constants::{SHOR_DEFAULT_A, SHOR_DEFAULT_N, SHOR_MAX_WORK_BITS, SHOR_RUN_SHOTS};
 use crate::device::DevicePreset;
@@ -48,6 +63,7 @@ use crate::prose::{blocks, spans, Block, Span};
 use crate::saved::{check_name, Shelf};
 use crate::shor::{bits, check_inputs, factorisations, program, readings};
 use crate::steps::Snapshot;
+use quantum_sim::chip::{Check, Collision, Layout, Levels, Shape};
 
 /// The centre of each column, from the left edge of the diagram, and the diagram's total width:
 /// the wire labels take `label_width`, then each column takes its width (at least `min_width`)
@@ -267,6 +283,20 @@ pub struct LabApp {
     shelf_notice: Option<String>,
     /// The Calculator window's state.
     calculator: CalculatorState,
+    /// The Chip design window's state.
+    chip_design: ChipDesignState,
+}
+
+/// The Chip design window: whether it is open, the settings, the design they give for the
+/// program's size (worked out again only when either changes), and the chip as made that is
+/// shown, if one is.
+#[derive(Debug, Default)]
+struct ChipDesignState {
+    open: bool,
+    settings: ChipSettings,
+    view: Option<(ChipSettings, usize, Result<DesignView, String>)>,
+    made: Option<u64>,
+    next_seed: u64,
 }
 
 /// The Calculator window: whether it is open, the sum being typed, why it could not be read, and
@@ -313,6 +343,7 @@ impl Default for LabApp {
             delete_asked: None,
             shelf_notice: None,
             calculator: CalculatorState::default(),
+            chip_design: ChipDesignState::default(),
         }
     }
 }
@@ -341,12 +372,24 @@ impl eframe::App for LabApp {
         let library_view = &mut self.library_view;
         let (shelf, notice) = (&self.shelf, self.shelf_notice.as_deref());
         let calculator_open = &mut self.calculator.open;
+        let chip = &mut self.chip_design;
         let (loaded, action) = egui::Panel::top("toolbar")
             .show(ui, |ui| {
-                toolbar(ui, lab, library_view, calculator_open, shelf, notice)
+                toolbar(ui, lab, library_view, calculator_open, chip, shelf, notice)
             })
             .inner;
         library_window(ui.ctx(), &mut self.library_view);
+        if chip_design_window(ui.ctx(), &mut self.chip_design, &self.lab) {
+            self.lab
+                .set_device(DevicePreset::Designed(self.chip_design.settings));
+        }
+        // A program running on the designed chip follows the window as its settings change.
+        if let DevicePreset::Designed(settings) = self.lab.device() {
+            if settings != self.chip_design.settings {
+                self.lab
+                    .set_device(DevicePreset::Designed(self.chip_design.settings));
+            }
+        }
         if let Some(example) = loaded {
             self.shor_shown = example == Example::Shor15;
             self.saved_name = None;
@@ -385,7 +428,7 @@ impl eframe::App for LabApp {
                     let mut show = lab.show_fitted();
                     ui.checkbox(&mut show, "as fitted to the chip")
                         .on_hover_text(
-                        "The circuit that actually runs: placed on the line, swaps added where \
+                        "The circuit that actually runs: placed on the chip, swaps added where \
                          qubits that interact are not neighbours, every gate rewritten in rz, rx \
                          and cz.",
                     );
@@ -629,6 +672,7 @@ fn toolbar(
     lab: &mut Lab,
     library_view: &mut Option<&'static str>,
     calculator_open: &mut bool,
+    chip: &mut ChipDesignState,
     shelf: &Shelf,
     notice: Option<&str>,
 ) -> (Option<Example>, Option<ShelfAction>) {
@@ -701,6 +745,17 @@ fn toolbar(
         {
             *calculator_open = !*calculator_open;
         }
+        if ui
+            .selectable_label(chip.open, "Chip design")
+            .on_hover_text(
+                "Design a chip: choose its shape and figures, see each qubit's frequency and each 
+                 coupler's ZZ, how close the plan comes to a collision, and how often a chip made 
+                 a little off still works. Then run programs on it.",
+            )
+            .clicked()
+        {
+            chip.open = !chip.open;
+        }
         if let Some(example) = chosen {
             lab.set_source(example.source().to_string());
         }
@@ -712,6 +767,9 @@ fn toolbar(
                     ui.selectable_value(&mut device, preset, preset.name())
                         .on_hover_text(preset.description());
                 }
+                let designed = DevicePreset::Designed(chip.settings);
+                ui.selectable_value(&mut device, designed, designed.name())
+                    .on_hover_text(designed.description());
             });
         lab.set_device(device);
         let mut engine = lab.engine();
@@ -1570,27 +1628,57 @@ fn fitted_view(ui: &mut egui::Ui, fit: &Fit) {
     ui.label(fit.summary());
 }
 
-/// The chip in a line: each physical qubit, its links to its neighbours, and the program qubit it
-/// holds at the start and at the end.
-fn chip_map(ui: &mut egui::Ui, fit: &Fit) {
-    let m = fit.transpiled.start.len();
-    let row = 3.0 * CHIP_QUBIT_RADIUS_PX;
+/// Where a layout's qubits are drawn: each position scaled by `spacing`, shifted so the drawing
+/// starts half a spacing in from the top left; and the size the drawing needs.
+fn chip_points(layout: &Layout, spacing: f32) -> (Vec<egui::Vec2>, egui::Vec2) {
+    let positions = layout.positions();
+    let lowest = |axis: usize| {
+        positions
+            .iter()
+            .map(|p| p[axis])
+            .fold(f64::INFINITY, f64::min)
+    };
+    let highest = |axis: usize| {
+        positions
+            .iter()
+            .map(|p| p[axis])
+            .fold(f64::NEG_INFINITY, f64::max)
+    };
+    let (x0, y0) = (lowest(0), lowest(1));
+    let points = positions
+        .iter()
+        .map(|p| {
+            egui::vec2(
+                ((p[0] - x0) as f32 + 0.5) * spacing,
+                ((p[1] - y0) as f32 + 0.5) * spacing,
+            )
+        })
+        .collect();
     let size = egui::vec2(
-        m as f32 * CHIP_QUBIT_SPACING_PX,
-        2.0 * row + 2.0 * CHIP_QUBIT_RADIUS_PX,
+        ((highest(0) - x0) as f32 + 1.0) * spacing,
+        ((highest(1) - y0) as f32 + 1.0) * spacing,
     );
+    (points, size)
+}
+
+/// The line from the edge of the circle of radius `r` at `a` to the edge of the one at `b`.
+fn between(a: egui::Pos2, b: egui::Pos2, r: f32) -> [egui::Pos2; 2] {
+    let along = (b - a).normalized() * r;
+    [a + along, b - along]
+}
+
+/// The chip a program was fitted to: each physical qubit where it sits, its couplers, and the
+/// program qubit it holds at the start (above) and at the end (below, faint).
+fn chip_map(ui: &mut egui::Ui, fit: &Fit) {
+    let m = fit.layout.num_qubits();
+    let (points, size) = chip_points(&fit.layout, CHIP_QUBIT_SPACING_PX);
     let (response, painter) = ui.allocate_painter(size, egui::Sense::hover());
     let visuals = ui.visuals();
     let (ink, weak) = (visuals.text_color(), visuals.weak_text_color());
     let stroke = egui::Stroke::new(LINE_WIDTH_PX, ink);
     let font = egui::FontId::proportional(FONT_PX);
-    let centre = |p: usize| {
-        response.rect.min
-            + egui::vec2(
-                (p as f32 + 0.5) * CHIP_QUBIT_SPACING_PX,
-                row + CHIP_QUBIT_RADIUS_PX,
-            )
-    };
+    let small = egui::FontId::proportional(WIRE_NOTE_FONT_PX);
+    let centre = |p: usize| response.rect.min + points[p];
     // The program qubit each physical qubit holds, at the start and at the end.
     let mut start = vec![None; m];
     let mut end = vec![None; m];
@@ -1598,16 +1686,10 @@ fn chip_map(ui: &mut egui::Ui, fit: &Fit) {
         start[fit.transpiled.start[i]] = Some(name.as_str());
         end[fit.transpiled.end[i]] = Some(name.as_str());
     }
-    for p in 1..m {
-        let (a, b) = (centre(p - 1), centre(p));
-        painter.line_segment(
-            [
-                a + egui::vec2(CHIP_QUBIT_RADIUS_PX, 0.0),
-                b - egui::vec2(CHIP_QUBIT_RADIUS_PX, 0.0),
-            ],
-            stroke,
-        );
+    for &(a, b) in fit.layout.couplers() {
+        painter.line_segment(between(centre(a), centre(b), CHIP_QUBIT_RADIUS_PX), stroke);
     }
+    let offset = egui::vec2(0.0, CHIP_QUBIT_RADIUS_PX + WIRE_NOTE_FONT_PX * 0.8);
     for p in 0..m {
         let c = centre(p);
         painter.circle_stroke(c, CHIP_QUBIT_RADIUS_PX, stroke);
@@ -1618,22 +1700,354 @@ fn chip_map(ui: &mut egui::Ui, fit: &Fit) {
             font.clone(),
             ink,
         );
-        let above = c - egui::vec2(0.0, row);
-        let below = c + egui::vec2(0.0, row);
         let name = |n: Option<&str>| n.unwrap_or("spare").to_string();
         painter.text(
-            above,
+            c - offset,
             egui::Align2::CENTER_CENTER,
             name(start[p]),
-            font.clone(),
+            small.clone(),
             ink,
         );
         painter.text(
-            below,
+            c + offset,
             egui::Align2::CENTER_CENTER,
             name(end[p]),
-            font.clone(),
+            small.clone(),
             weak,
+        );
+    }
+}
+
+/// A shape's name in the design window.
+fn shape_label(shape: Shape) -> &'static str {
+    match shape {
+        Shape::Line => "Line",
+        Shape::Ring => "Ring",
+        Shape::Grid => "Grid",
+        Shape::HeavyHex => "Heavy hexagon",
+    }
+}
+
+/// A slider over a value held in hertz, shown in `unit` hertz (1e6 for MHz) with `decimals`
+/// places, across `range_hz`.
+fn hz_slider(
+    ui: &mut egui::Ui,
+    value_hz: &mut f64,
+    range_hz: [f64; 2],
+    unit: f64,
+    decimals: usize,
+    text: &str,
+) {
+    let mut shown = *value_hz / unit;
+    ui.add(
+        egui::Slider::new(&mut shown, range_hz[0] / unit..=range_hz[1] / unit)
+            .fixed_decimals(decimals)
+            .text(text),
+    );
+    *value_hz = shown * unit;
+}
+
+/// Which levels meet, in words.
+fn levels_text(levels: Levels) -> &'static str {
+    match levels {
+        Levels::OneExcitation => "|10⟩ meets |01⟩",
+        Levels::SecondOfFirst => "|11⟩ meets |20⟩",
+        Levels::SecondOfSecond => "|11⟩ meets |02⟩",
+    }
+}
+
+/// The Chip design window. Returns whether programs should now run on the chip it shows.
+fn chip_design_window(ctx: &egui::Context, state: &mut ChipDesignState, lab: &Lab) -> bool {
+    let mut open = state.open;
+    let mut run_here = false;
+    let program_qubits = lab.diagram().map_or(0, |d| d.num_qubits);
+    egui::Window::new("Chip design")
+        .open(&mut open)
+        .default_width(2.0 * EDITOR_WIDTH_PX)
+        .show(ctx, |ui| {
+            weak_message(
+                ui,
+                "Choose a shape and the chip's figures. Each qubit gets a frequency so that no \
+                 two that interact have levels that line up (a *collision*), with every \
+                 coupler's always-on `ZZ` shift within the budget.",
+            );
+            let s = &mut state.settings;
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_id_salt("chip shape")
+                    .selected_text(shape_label(s.shape))
+                    .show_ui(ui, |ui| {
+                        for shape in Shape::ALL {
+                            ui.selectable_value(&mut s.shape, shape, shape_label(shape));
+                        }
+                    });
+                ui.add(egui::Slider::new(&mut s.qubits, 1..=CHIP_DESIGN_MAX_QUBITS).text("qubits"));
+            });
+            ui.horizontal(|ui| {
+                hz_slider(ui, &mut s.band_hz[0], CHIP_DESIGN_BAND_RANGE_HZ, 1e9, 2, "GHz to");
+                hz_slider(ui, &mut s.band_hz[1], CHIP_DESIGN_BAND_RANGE_HZ, 1e9, 2, "GHz band");
+            });
+            // A band must have room: its top above its bottom.
+            if s.band_hz[1] <= s.band_hz[0] {
+                s.band_hz[1] = (s.band_hz[0] + 1e8).min(CHIP_DESIGN_BAND_RANGE_HZ[1]);
+                s.band_hz[0] = s.band_hz[0].min(s.band_hz[1] - 1e8);
+            }
+            ui.horizontal(|ui| {
+                hz_slider(
+                    ui,
+                    &mut s.anharmonicity_hz,
+                    CHIP_DESIGN_ANHARMONICITY_RANGE_HZ,
+                    1e6,
+                    0,
+                    "MHz anharmonicity",
+                );
+                hz_slider(
+                    ui,
+                    &mut s.exchange_hz,
+                    CHIP_DESIGN_EXCHANGE_RANGE_HZ,
+                    1e6,
+                    2,
+                    "MHz coupling g",
+                );
+            });
+            ui.horizontal(|ui| {
+                hz_slider(
+                    ui,
+                    &mut s.zz_budget_hz,
+                    CHIP_DESIGN_ZZ_BUDGET_RANGE_HZ,
+                    1e3,
+                    0,
+                    "kHz ZZ budget",
+                );
+                hz_slider(
+                    ui,
+                    &mut s.scatter_hz,
+                    CHIP_DESIGN_SCATTER_RANGE_HZ,
+                    1e6,
+                    0,
+                    "MHz made off",
+                );
+            });
+            let settings = *s;
+            // Work the design out again only when the settings or the program's size change.
+            let stale = !matches!(&state.view, Some((was, n, _)) if *was == settings && *n == program_qubits);
+            if stale {
+                let view = design_view(&settings, program_qubits).map_err(|e| e.to_string());
+                state.view = Some((settings, program_qubits, view));
+                state.made = None;
+            }
+            let Some((_, _, view)) = &state.view else {
+                return;
+            };
+            let view = match view {
+                Ok(view) => view,
+                Err(why) => {
+                    message(ui, why, ui.visuals().warn_fg_color);
+                    return;
+                }
+            };
+            ui.separator();
+            let plan = &view.design.plan;
+            let layout = &view.design.layout;
+            let colours = plan.colours.iter().max().map_or(0, |c| c + 1);
+            ui.label(format!(
+                "{} qubits and {} couplers; {colours} frequencies.",
+                layout.num_qubits(),
+                layout.couplers().len()
+            ));
+            if program_qubits > settings.qubits {
+                weak_message(
+                    ui,
+                    &format!("The program has {program_qubits} qubits, so the chip is that large."),
+                );
+            }
+            let between_pair = plan
+                .check
+                .tightest
+                .map_or(String::new(), |(a, b)| format!(", between Q{a} and Q{b}"));
+            ui.label(format!(
+                "Margin: {:.0} MHz before the nearest collision{between_pair}. Worst ZZ: {:.0} kHz.",
+                plan.check.margin_hz / 1e6,
+                plan.check.worst_zz_hz / 1e3
+            ));
+            ui.label(format!(
+                "Yield: {:.0}% of chips made with each frequency {:.0} MHz off (a Gaussian's \
+                 spread) have no collision.",
+                100.0 * view.yield_fraction,
+                settings.scatter_hz / 1e6
+            ));
+            ui.horizontal(|ui| {
+                if ui
+                    .button("Make a chip")
+                    .on_hover_text(
+                        "Draw one chip as made: each frequency off its plan by a Gaussian draw \
+                         of the spread above. Collisions are marked in red.",
+                    )
+                    .clicked()
+                {
+                    state.made = Some(state.next_seed);
+                    state.next_seed += 1;
+                }
+                if state.made.is_some() && ui.button("Back to the plan").clicked() {
+                    state.made = None;
+                }
+            });
+            let made = state
+                .made
+                .and_then(|seed| made_chip(view, settings.scatter_hz, seed).ok());
+            if let Some((_, check)) = &made {
+                let what = if check.collisions.is_empty() {
+                    "no collision: it works.".to_string()
+                } else {
+                    check
+                        .collisions
+                        .iter()
+                        .map(|c| match *c {
+                            Collision::Coupled { a, b, levels, .. } => {
+                                format!("Q{a} and Q{b} ({})", levels_text(levels))
+                            }
+                            Collision::ThroughNeighbours { a, b, .. } => {
+                                format!("Q{a} and Q{b} through their neighbour")
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                };
+                ui.label(format!(
+                    "Chip number {} as made: {what}",
+                    state.made.unwrap_or(0) + 1
+                ));
+            }
+            egui::ScrollArea::both()
+                .id_salt("chip design")
+                .max_height(DIAGRAM_MAX_HEIGHT_PX)
+                .show(ui, |ui| match &made {
+                    Some((frequencies, check)) => {
+                        paint_design(ui, layout, frequencies, check, settings.band_hz)
+                    }
+                    None => paint_design(
+                        ui,
+                        layout,
+                        &plan.frequencies_hz,
+                        &plan.check,
+                        settings.band_hz,
+                    ),
+                });
+            weak_message(
+                ui,
+                "Each qubit is shaded from blue (the bottom of the band) to orange (the top), \
+                 with its frequency in GHz under it; each coupler is labelled with its ZZ in kHz. \
+                 The pair whose gap sets the margin is in yellow; collisions are in red.",
+            );
+            ui.separator();
+            if lab.device() == DevicePreset::Designed(settings) {
+                ui.label("Programs run on this chip, fitted to it as they are typed.");
+            } else if ui
+                .button("Run programs on this chip")
+                .on_hover_text(DevicePreset::Designed(settings).description())
+                .clicked()
+            {
+                run_here = true;
+            }
+        });
+    state.open = open;
+    run_here
+}
+
+/// A chip's design: qubits where they sit, shaded by frequency with the frequency under each;
+/// couplers labelled with their `ZZ`; the tightest pair in the warning colour, and every
+/// collision in the error colour.
+fn paint_design(
+    ui: &mut egui::Ui,
+    layout: &Layout,
+    frequencies_hz: &[f64],
+    check: &Check,
+    band_hz: [f64; 2],
+) {
+    let r = CHIP_DESIGN_QUBIT_RADIUS_PX;
+    let (points, size) = chip_points(layout, CHIP_DESIGN_SPACING_PX);
+    let (response, painter) = ui.allocate_painter(size, egui::Sense::hover());
+    let visuals = ui.visuals();
+    let (ink, warn, error) = (
+        visuals.text_color(),
+        visuals.warn_fg_color,
+        visuals.error_fg_color,
+    );
+    let background = visuals.window_fill();
+    let font = egui::FontId::proportional(FONT_PX);
+    let small = egui::FontId::proportional(WIRE_NOTE_FONT_PX);
+    let centre = |q: usize| response.rect.min + points[q];
+    let pair = |a: usize, b: usize| (a.min(b), a.max(b));
+    let tightest = check.tightest.map(|(a, b)| pair(a, b));
+    let mut collided_couplers = Vec::new();
+    // Qubits that collide through a neighbour, and a tightest pair that is not coupled: a dashed
+    // line between them, under everything else.
+    for collision in &check.collisions {
+        match *collision {
+            Collision::Coupled { a, b, .. } => collided_couplers.push(pair(a, b)),
+            Collision::ThroughNeighbours { a, b, .. } => {
+                painter.extend(egui::Shape::dashed_line(
+                    &between(centre(a), centre(b), r),
+                    egui::Stroke::new(3.0 * LINE_WIDTH_PX, error),
+                    BARRIER_DASH_PX,
+                    BARRIER_GAP_PX,
+                ));
+            }
+        }
+    }
+    if let Some((a, b)) = tightest {
+        if !layout.coupled(a, b) && check.collisions.is_empty() {
+            painter.extend(egui::Shape::dashed_line(
+                &between(centre(a), centre(b), r),
+                egui::Stroke::new(2.0 * LINE_WIDTH_PX, warn),
+                BARRIER_DASH_PX,
+                BARRIER_GAP_PX,
+            ));
+        }
+    }
+    for (&(a, b), zz) in layout.couplers().iter().zip(&check.zz_hz) {
+        let stroke = if collided_couplers.contains(&pair(a, b)) {
+            egui::Stroke::new(3.0 * LINE_WIDTH_PX, error)
+        } else if tightest == Some(pair(a, b)) && check.collisions.is_empty() {
+            egui::Stroke::new(3.0 * LINE_WIDTH_PX, warn)
+        } else {
+            egui::Stroke::new(LINE_WIDTH_PX, ink)
+        };
+        let ends = between(centre(a), centre(b), r);
+        painter.line_segment(ends, stroke);
+        // Its ZZ in kHz, on a patch of background so the line does not run through it.
+        let label = zz.map_or("✗".to_string(), |zz| format!("{:.0}", zz / 1e3));
+        let galley = painter.layout_no_wrap(label, small.clone(), stroke.color);
+        let middle = ends[0] + (ends[1] - ends[0]) / 2.0;
+        let rect = egui::Rect::from_center_size(middle, galley.size() + egui::vec2(4.0, 2.0));
+        painter.rect_filled(rect, 2.0, background);
+        painter.galley(rect.center() - galley.size() / 2.0, galley, stroke.color);
+    }
+    let (low, high) = (
+        egui::Color32::from_rgb(70, 130, 230),
+        egui::Color32::from_rgb(240, 150, 50),
+    );
+    for (q, &f) in frequencies_hz.iter().enumerate() {
+        let c = centre(q);
+        let t = shade(f, band_hz);
+        let fill = egui::Color32::from_rgb(
+            (low.r() as f32 + (high.r() as f32 - low.r() as f32) * t) as u8,
+            (low.g() as f32 + (high.g() as f32 - low.g() as f32) * t) as u8,
+            (low.b() as f32 + (high.b() as f32 - low.b() as f32) * t) as u8,
+        );
+        painter.circle(c, r, fill, egui::Stroke::new(LINE_WIDTH_PX, ink));
+        painter.text(
+            c,
+            egui::Align2::CENTER_CENTER,
+            format!("Q{q}"),
+            font.clone(),
+            egui::Color32::BLACK,
+        );
+        painter.text(
+            c + egui::vec2(0.0, r + WIRE_NOTE_FONT_PX * 0.8),
+            egui::Align2::CENTER_CENTER,
+            format!("{:.3}", f / 1e9),
+            small.clone(),
+            ink,
         );
     }
 }

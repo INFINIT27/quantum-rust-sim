@@ -74,12 +74,30 @@ what changed and why.
     chip just designed and run.
 
   First results, with a typical transmon's figures and 20 MHz of scatter: lines, rings and heavy
-  hexagons keep 55 MHz of margin and work about 80% of the time at 16 qubits; a grid crowds five or
-  more frequencies together and works 7% of the time. On a six-qubit Fourier round trip a grid
+  hexagons keep 77 MHz of margin and work about 97% of the time at 16 qubits; a grid crowds five or
+  more frequencies together and works 45% of the time at 16 and 2.5% at 30. On a six-qubit Fourier
+  round trip a grid
   needs the fewest swaps and reads the answer most often (0.25 against 0.14 on a line), and the
   chip's always-on `ZZ` takes a large share of every shape's success.
 - **`Error::NoFrequencyPlan`**, for a chip whose frequencies cannot all be kept apart within its
   `ZZ` budget, with the best any plan reaches.
+- **`qsim --chip line|ring|grid|heavy-hex`** designs a typical chip of that shape for the
+  program, prints its plan (each qubit's frequency, each coupler's `ZZ`, the margin before the
+  nearest collision, the worst `ZZ`, the yield of 2 000 chips made 20 MHz off), fits the program
+  to it and runs it. So the device a program runs on can come from a design rather than a file.
+- **`qsim --circuit`** prints the circuit that runs, one instruction per line, with each
+  condition: after `--transpile` or `--chip`, the fitted circuit in native gates on physical
+  qubits (`Q0`, `Q1`, …). Until now only its summary was printed.
+- **`chip::made`**, one chip as made (each frequency off its plan by a Gaussian draw), the draw
+  the yield makes, so a single made chip can be shown; and **`Check::tightest`**, the pair whose
+  gap sets the margin.
+- **The lab's Chip design window**, a front-end for designing the chip, as a layout tool shows a
+  silicon design: choose a shape, a size and the figures (band, anharmonicity, coupling, `ZZ`
+  budget, scatter), and see the chip drawn, each qubit shaded by its frequency, each coupler with
+  its `ZZ`, the pair that sets the margin marked, the margin, the worst `ZZ` and the yield.
+  "Make a chip" draws one chip as made with its collisions in red. "Run programs on this chip"
+  selects a new device, **Designed chip**, to which programs are fitted and on which they run;
+  the fitted view's chip map now draws any layout, not only a line.
 
 ### Fixed
 
