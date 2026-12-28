@@ -33,6 +33,14 @@ fn coupled_qubits_collide_where_a_gap_closes_against_the_coupling() {
     assert_eq!(c.zz_hz, vec![Some(zz)]);
     assert_eq!(c.worst_zz_hz, zz.abs());
     assert!((c.margin_hz - 75e6).abs() < 1.0);
+    assert_eq!(c.tightest, Some((0, 1)));
+    // On a line of three whose ends are 30 MHz apart and each 150 MHz from the middle, the ends'
+    // gap (30 MHz against a coupling through the middle of a few hundredths of a megahertz) is
+    // the tightest, not either coupler's.
+    let line = Layout::line(3).unwrap();
+    let c = check(&line, &s, &[5.0e9, 5.165e9, 5.03e9]).unwrap();
+    assert!(c.collisions.is_empty());
+    assert_eq!(c.tightest, Some((0, 2)));
 }
 
 #[test]
@@ -200,4 +208,27 @@ fn a_planned_chip_is_a_device_whose_coupling_follows_from_its_frequencies() {
         let expected = excited_population(*f, 0.05).unwrap();
         assert!((q.relaxation.excited_population() - expected).abs() < 1e-15);
     }
+}
+
+#[test]
+fn a_chip_as_made_is_its_plan_off_by_gaussian_draws_of_the_scatter() {
+    // Many chips of one qubit planned at 5 GHz and made 20 MHz off: the offsets average 0 and
+    // their mean square is σ², each within five standard errors. A Gaussian's square has variance
+    // 2σ⁴, so the mean square's standard error is σ²·√(2/N).
+    let (sigma, n) = (20e6, 20_000);
+    let offsets: Vec<f64> = (0..n)
+        .map(|seed| made(&[5e9], sigma, seed).unwrap()[0] - 5e9)
+        .collect();
+    let mean = offsets.iter().sum::<f64>() / n as f64;
+    let square = offsets.iter().map(|x| x * x).sum::<f64>() / n as f64;
+    assert!(mean.abs() < 5.0 * sigma / (n as f64).sqrt(), "{mean}");
+    let error = sigma * sigma * (2.0 / n as f64).sqrt();
+    assert!((square - sigma * sigma).abs() < 5.0 * error, "{square}");
+    // No scatter, the plan itself; the same seed, the same chip; a negative scatter refused.
+    assert_eq!(made(&[5e9, 5.1e9], 0.0, 3).unwrap(), vec![5e9, 5.1e9]);
+    assert_eq!(
+        made(&[5e9], sigma, 9).unwrap(),
+        made(&[5e9], sigma, 9).unwrap()
+    );
+    assert!(made(&[5e9], -1.0, 1).is_err());
 }

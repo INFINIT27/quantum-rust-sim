@@ -24,7 +24,8 @@ pub mod plan;
 
 pub use layout::{Layout, Shape};
 pub use plan::{
-    check, colour, device, fabrication_yield, plan, reach, Check, ChipSpec, Collision, Levels, Plan,
+    check, colour, device, fabrication_yield, made, plan, reach, Check, ChipSpec, Collision,
+    Levels, Plan,
 };
 
 use std::collections::HashMap;

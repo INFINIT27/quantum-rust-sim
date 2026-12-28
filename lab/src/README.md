@@ -15,7 +15,8 @@
 | `main.rs` | Opens the window. |
 | `constants.rs` | The superconducting preset's numbers (`SC_*`), a run's defaults (`DEFAULT_SHOTS`, `MAX_SHOTS`, `TRAJECTORY_SEED`), the results' row budget, the angle labels' largest denominator, the window's sizes (`*_PX`, the chip map's `CHIP_QUBIT_*` among them), and how often a running lab checks for its result. |
 | `device.rs` | `DevicePreset`: `Ideal`, `Superconducting` or `Line`, and the `quantum_sim::Device` and noise model each gives for a number of qubits. On `Superconducting` every pair of qubits is linked and every gate kind runs; on `Line` only neighbours are linked and only `rz` (free), `rx` and `cz` run, so programs are fitted first (`fits`). Only neighbours are coupled on either. |
-| `fitting.rs` | `fit` and `Fit`: a program fitted to the chip in a line (`quantum_sim::transpile`), its circuit drawn on physical-qubit wires (`Q2: b`), and the predicted chance of no error; `summary` for the report. |
+| `fitting.rs` | `fit` and `Fit`: a program fitted to a chip that runs only native gates, the chip in a line or a designed one (`quantum_sim::transpile`), its circuit drawn on physical-qubit wires (`Q2: b`), the chip's layout and device (a run uses that very device), and the predicted chance of no error; `summary` for the report. |
+| `chip_design.rs` | The Chip design window's model: `ChipSettings` (shape, size and the figures a designer chooses), `design_view` (the library's design for a program of `n` qubits, with its yield), `made_chip` (one chip as made, with its collisions) and `shade` (where a frequency lies in the band). |
 | `diagram.rs` | `Diagram`, `Item`, `Glyph`, `Mark`: a circuit as wires (qubits, then bits) and columns. Each instruction goes in the first column free on every wire its vertical line crosses. A custom gate's call is one item (`Glyph::Custom`), a box across its qubits standing for all its instructions (`Item::instructions`). Also `gate_label`, `angle_label` (fractions of π) and `seconds_label`. |
 | `examples.rs` | `Example`: the example programs, compiled into the binary from `examples/*.qsim`. |
 | `prose.rs` | Comments and messages as formatted text: `spans` (code between backticks, `**bold**`, `*italic*`, with the rules that leave `2*a*b` and `a_k` alone) and `blocks` (wrapped lines joined into paragraphs, list items, and lines indented by four spaces kept as typed). `app.rs` paints them. |
@@ -51,6 +52,7 @@
 | `SHOR_DEFAULT_N`, `SHOR_DEFAULT_A` | 15, 7 | What `shor15.qsim` factors. |
 | `SHOR_MAX_WORK_BITS` | 7 | The circuit grows as `n³`; every 8-bit `N` tried passes the language's expansion limit, while `N = 91` writes out 50 477 instructions. |
 | `SHOR_RUN_SHOTS` | 50 | Shots selected with a written Shor circuit: each factors `N` with probability 0.7 to 0.9, and 50 take 10 s for `N = 21`. |
+| `CHIP_DESIGN_*` | | The design window: the size it starts at (12 qubits, a heavy hexagon of two loops), the largest it offers (40, the layouts' tested range), each slider's range (band 4–6 GHz, anharmonicity −500 to −100 MHz, coupling 0.5–5 MHz, `ZZ` budget 10–300 kHz, scatter 0–80 MHz), the yield's 1 000 chips and seed, and the drawing's spacing and radius. |
 | `*_PX` | | Sizes of the window, the editor, the library window (`LIBRARY_WINDOW_HEIGHT_PX`, about thirty lines), and the diagram's wires, boxes and marks; each reasoned in `constants.rs`. |
 
 ## Rules

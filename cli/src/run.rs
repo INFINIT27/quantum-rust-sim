@@ -33,18 +33,37 @@
 //! has no error at all, predicted from the device's numbers alone
 //! ([`quantum_sim::noise::no_error_probability`]): set beside what the engine finds, it shows how
 //! far a product of success rates gets.
+//!
+//! # Designing the chip
+//!
+//! With `--chip SHAPE`, there is no device file: a chip of that shape is designed for the program
+//! ([`quantum_sim::chip`]), with a typical transmon's figures and the smallest layout that holds
+//! the program's qubits. The run prints its plan first: each qubit's frequency, each coupler's
+//! `ZZ` shift, the margin before the nearest collision, and the yield, the fraction of
+//! `CHIP_YIELD_SAMPLES` chips made with every frequency off by a Gaussian of `CHIP_SCATTER_HZ`
+//! that still have no collision. Then the program is fitted to the chip and run, as with
+//! `--transpile`.
+//!
+//! # The circuit
+//!
+//! With `--circuit`, the circuit that runs is printed, one instruction a line in the order it
+//! was built: after fitting, on the chip's qubits `Q0`, `Q1`, …; else on the program's own names.
+//! Angles are in radians. A `sync` line is where the qubits it names wait for each other.
 
 use std::collections::BTreeMap;
 
 use quantum_gpu::GpuTrajectories;
+use quantum_sim::chip::{design, fabrication_yield, typical_transmon, Design, Layout};
+use quantum_sim::circuit::{Circuit, Condition, Gate, Instruction};
 use quantum_sim::lang::{compile, read_device};
 use quantum_sim::noise::no_error_probability;
 use quantum_sim::transpile::{transpile, Counts, Transpiled};
 use quantum_sim::{
-    Engine, Error, Estimate, Exact, NoiseModel, Outcomes, Pauli, PauliProduct, Program,
+    Device, Engine, Error, Estimate, Exact, NoiseModel, Outcomes, Pauli, PauliProduct, Program,
     Trajectories,
 };
 
+use crate::constants::{CHIP_SCATTER_HZ, CHIP_YIELD_SAMPLES};
 use crate::options::{EngineChoice, Options};
 
 /// The texts a run reads, each with the name it is reported under (its file name).
@@ -62,9 +81,40 @@ pub struct Sources<'a> {
 /// as the message to print, with the file, line and column where the problem is.
 pub fn run(sources: Sources, options: &Options) -> Result<String, String> {
     let compiled = compile(sources.program).map_err(|e| located(sources.program_name, e))?;
-    let device = match sources.device {
-        None => None,
-        Some((name, text)) => Some((name, read_device(text).map_err(|e| located(name, e))?)),
+    // The device: a chip designed for the program, the device file, or none (ideal).
+    let mut chip_report = String::new();
+    let device: Option<(String, Device)> = match (options.chip, sources.device) {
+        (Some(shape), _) => {
+            let n = compiled.circuit.num_qubits();
+            let made = typical_transmon()
+                .and_then(|spec| {
+                    let layout = Layout::for_qubits(shape, n)?;
+                    let designed = design(layout, &spec)?;
+                    let yields = fabrication_yield(
+                        &designed.layout,
+                        &spec,
+                        &designed.plan.frequencies_hz,
+                        CHIP_SCATTER_HZ,
+                        CHIP_YIELD_SAMPLES,
+                        options.seed,
+                    )?;
+                    Ok((designed, yields))
+                })
+                .map_err(|e| format!("designing a {} chip: {e}", shape.name()))?;
+            let (designed, yields) = made;
+            chip_report = plan_report(&designed, yields);
+            let name = format!(
+                "a {} chip of {} qubits, designed (typical transmon)",
+                shape.name(),
+                designed.layout.num_qubits()
+            );
+            Some((name, designed.device))
+        }
+        (None, None) => None,
+        (None, Some((name, text))) => Some((
+            name.to_string(),
+            read_device(text).map_err(|e| located(name, e))?,
+        )),
     };
     let fitted: Option<Transpiled> = match &device {
         Some((name, device)) if options.transpile => {
@@ -75,6 +125,9 @@ pub fn run(sources: Sources, options: &Options) -> Result<String, String> {
     let circuit = fitted
         .as_ref()
         .map_or(&compiled.circuit, |fit| &fit.circuit);
+    let device_name = device
+        .as_ref()
+        .map_or("ideal (no noise)".to_string(), |(name, _)| name.clone());
     let program = match device {
         None => Program::ideal(circuit),
         Some((name, device)) => NoiseModel::for_device(device)
@@ -127,9 +180,9 @@ pub fn run(sources: Sources, options: &Options) -> Result<String, String> {
     };
 
     let mut out = String::new();
-    let device = sources.device.map_or("ideal (no noise)", |(name, _)| name);
     out += &format!("program  {}\n", sources.program_name);
-    out += &format!("device   {device}\n");
+    out += &format!("device   {device_name}\n");
+    out += &chip_report;
     out += &match options.engine {
         EngineChoice::Exact => "engine   exact\n".to_string(),
         engine => format!(
@@ -151,6 +204,13 @@ pub fn run(sources: Sources, options: &Options) -> Result<String, String> {
             "predicted P(no error) = {:.4}, from the device's numbers\n",
             no_error_probability(&program)
         );
+    }
+    if options.circuit {
+        let qubit_names: Vec<String> = match &fitted {
+            Some(_) => (0..circuit.num_qubits()).map(|q| format!("Q{q}")).collect(),
+            None => compiled.qubit_names.clone(),
+        };
+        out += &listing(circuit, &qubit_names, &compiled.bit_names);
     }
     out += &outcome_table(&outcomes, &compiled.bit_names, options.top);
     out += &expectation_table(&options.expect, &expectations, outcomes.shots.is_some());
@@ -239,6 +299,118 @@ fn fit_report(fit: &Transpiled, qubit_names: &[String]) -> String {
         a.z_turns,
         change("depth", b.depth, a.depth),
     )
+}
+
+/// A designed chip's plan: its layout, each qubit's frequency, each coupler's `ZZ`, the margin
+/// and the yield.
+fn plan_report(designed: &Design, yields: f64) -> String {
+    let plan = &designed.plan;
+    let layout = &designed.layout;
+    let ghz = |f: f64| format!("{:.3}", f / 1e9);
+    let mut out = format!(
+        "chip     {} qubits, {} couplers, {} frequencies\n",
+        layout.num_qubits(),
+        layout.couplers().len(),
+        plan.colours.iter().max().map_or(0, |c| c + 1)
+    );
+    out += "freq GHz ";
+    out += &plan
+        .frequencies_hz
+        .iter()
+        .enumerate()
+        .map(|(q, &f)| format!("Q{q} {}", ghz(f)))
+        .collect::<Vec<_>>()
+        .join("  ");
+    out += "\nZZ kHz   ";
+    out += &layout
+        .couplers()
+        .iter()
+        .zip(&plan.check.zz_hz)
+        .map(|(&(a, b), zz)| match zz {
+            Some(zz) => format!("{a}-{b} {:.0}", zz / 1e3),
+            None => format!("{a}-{b} ?"),
+        })
+        .collect::<Vec<_>>()
+        .join("  ");
+    out += &format!(
+        "\nplan     margin {:.0} MHz before the nearest collision, worst ZZ {:.0} kHz; \
+         yield {yields:.3} ({} chips made {:.0} MHz off)\n",
+        plan.check.margin_hz / 1e6,
+        plan.check.worst_zz_hz / 1e3,
+        CHIP_YIELD_SAMPLES,
+        CHIP_SCATTER_HZ / 1e6,
+    );
+    out
+}
+
+/// The circuit, one instruction a line, on the named qubits and bits.
+fn listing(circuit: &Circuit, qubits: &[String], bits: &[String]) -> String {
+    let mut out = format!(
+        "\ncircuit ({} instructions)\n",
+        circuit.instructions().len()
+    );
+    let width = circuit.instructions().len().to_string().len();
+    for (i, instruction) in circuit.instructions().iter().enumerate() {
+        out += &format!("{:>width$}  {}\n", i + 1, line(instruction, qubits, bits));
+    }
+    out
+}
+
+/// One instruction as text: `rz(1.5708) Q2`, `cz Q1, Q2`, `measure Q0 => m[0]`,
+/// `when m[0] = 1: x Q1`.
+fn line(instruction: &Instruction, qubits: &[String], bits: &[String]) -> String {
+    let q = |i: &usize| qubits.get(*i).cloned().unwrap_or_else(|| format!("Q{i}"));
+    let b = |i: &usize| bits.get(*i).cloned().unwrap_or_else(|| format!("bit {i}"));
+    match instruction {
+        Instruction::Gate { gate, qubits } => {
+            let on = qubits.iter().map(q).collect::<Vec<_>>().join(", ");
+            format!("{} {on}", gate_text(gate))
+        }
+        Instruction::Measure { qubit, bit } => format!("measure {} => {}", q(qubit), b(bit)),
+        Instruction::Reset { qubit } => format!("reset {}", q(qubit)),
+        Instruction::Wait { qubit, seconds } => {
+            format!("wait {} {:.0} ns", q(qubit), seconds * 1e9)
+        }
+        Instruction::Sync { qubits } => {
+            format!(
+                "sync {}",
+                qubits.iter().map(q).collect::<Vec<_>>().join(", ")
+            )
+        }
+        Instruction::When {
+            condition,
+            instruction,
+        } => format!(
+            "when {}: {}",
+            condition_text(condition, &b),
+            line(instruction, qubits, bits)
+        ),
+    }
+}
+
+/// A gate's name, with its angle where it has one.
+fn gate_text(gate: &Gate) -> String {
+    let name = gate.kind().name();
+    match gate {
+        Gate::Phase(t) | Gate::Rx(t) | Gate::Ry(t) | Gate::Rz(t) | Gate::ControlledPhase(t) => {
+            format!("{name}({t:.4})")
+        }
+        Gate::Rotation { axis, angle } => format!(
+            "{name}(({:.3}, {:.3}, {:.3}), {angle:.4})",
+            axis[0], axis[1], axis[2]
+        ),
+        _ => name.to_string(),
+    }
+}
+
+/// A condition as `m[0] = 1 and m[1] = 0`.
+fn condition_text(condition: &Condition, bit: &dyn Fn(&usize) -> String) -> String {
+    condition
+        .terms()
+        .iter()
+        .map(|(i, value)| format!("{} = {}", bit(i), u8::from(*value)))
+        .collect::<Vec<_>>()
+        .join(" and ")
 }
 
 /// The outcomes, likeliest first, at most `top` of them.

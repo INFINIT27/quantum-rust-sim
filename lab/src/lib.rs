@@ -8,7 +8,10 @@
 //! - [`diagram`]: a circuit laid out as wires and columns.
 //! - [`device`]: the hardware presets, ideal or a superconducting chip, wired every pair to every
 //!   pair or in a line.
-//! - [`fitting`]: a program fitted to the chip in a line, drawn, with what it cost.
+//! - [`fitting`]: a program fitted to a chip that runs only its native gates, drawn, with what it
+//!   cost.
+//! - [`chip_design`]: designing a chip: its shape, size and figures, the frequency plan they give,
+//!   its yield, and a chip as made.
 //! - [`examples`]: the example programs.
 //! - [`prose`]: comments and messages as formatted text: code, bold, paragraphs, lists.
 //! - [`calculator`]: sums such as `13 × 7` written as circuits from the library, and the answer
@@ -25,6 +28,7 @@
 
 pub mod app;
 pub mod calculator;
+pub mod chip_design;
 pub mod constants;
 pub mod device;
 pub mod diagram;
@@ -38,6 +42,7 @@ pub mod steps;
 
 pub use app::LabApp;
 pub use calculator::{Answer, Calculation, Operation};
+pub use chip_design::{ChipSettings, DesignView};
 pub use device::DevicePreset;
 pub use diagram::{Diagram, Glyph, Item, Mark};
 pub use examples::Example;

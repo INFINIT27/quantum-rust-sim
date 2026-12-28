@@ -25,6 +25,8 @@ fn a_program_alone_runs_ideally_and_exactly_with_the_stated_defaults() {
             program: PathBuf::from("bell.qsim"),
             device: None,
             transpile: false,
+            chip: None,
+            circuit: false,
             engine: EngineChoice::Exact,
             shots: DEFAULT_SHOTS,
             seed: DEFAULT_SEED,
@@ -45,6 +47,8 @@ fn every_option_is_read_in_any_order() {
             program: PathBuf::from("a.qsim"),
             device: Some(PathBuf::from("chip.qdev")),
             transpile: false,
+            chip: None,
+            circuit: false,
             engine: EngineChoice::Trajectories,
             shots: 4000,
             seed: 7,
@@ -54,6 +58,10 @@ fn every_option_is_read_in_any_order() {
     );
     assert_eq!(options("a.qsim --engine gpu").engine, EngineChoice::Gpu);
     assert!(options("a.qsim --device chip.qdev --transpile").transpile);
+    // A chip to design: fitting is implied, and the circuit can be printed with it.
+    let chip = options("a.qsim --chip heavy-hex --circuit");
+    assert_eq!(chip.chip, Some(quantum_sim::chip::Shape::HeavyHex));
+    assert!(chip.transpile && chip.circuit && chip.device.is_none());
     assert_eq!(parse_args(&args("--help")), Ok(Command::Help));
     assert_eq!(parse_args(&args("a.qsim -h")), Ok(Command::Help));
 }
@@ -69,6 +77,9 @@ fn each_mistake_on_the_command_line_says_what_is_wrong() {
     assert!(mistake("a.qsim --verbose").contains("`--verbose` is not an option"));
     assert!(mistake("a.qsim b.qsim").contains("`b.qsim` is a second program"));
     assert!(mistake("a.qsim --transpile").contains("give one with `--device`"));
+    assert!(mistake("a.qsim --chip star").contains("`star` is not a chip shape"));
+    assert!(mistake("a.qsim --chip").contains("`--chip` needs a value"));
+    assert!(mistake("a.qsim --chip line --device c.qdev").contains("not both"));
 }
 
 #[test]

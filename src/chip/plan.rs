@@ -176,6 +176,9 @@ pub struct Check {
     pub worst_zz_hz: f64,
     /// How far, in hertz, the closest gap is from a collision; negative if one has happened.
     pub margin_hz: f64,
+    /// The two qubits whose gap sets [`Check::margin_hz`], coupled or sharing a neighbour; `None`
+    /// on a chip with no pair to check.
+    pub tightest: Option<(usize, usize)>,
     /// Every collision.
     pub collisions: Vec<Collision>,
 }
@@ -322,12 +325,16 @@ pub fn check(layout: &Layout, spec: &ChipSpec, frequencies_hz: &[f64]) -> Result
         zz_hz: Vec::new(),
         worst_zz_hz: 0.0,
         margin_hz: f64::INFINITY,
+        tightest: None,
         collisions: Vec::new(),
     };
     // A gap is safe while g ≤ MAX_COUPLING_TO_GAP·gap: it has gap − g/MAX_COUPLING_TO_GAP to spare.
-    let gap = |out: &mut Check, gap_hz: f64, coupling_hz: f64| {
+    let gap = |out: &mut Check, pair: (usize, usize), gap_hz: f64, coupling_hz: f64| {
         let spare = gap_hz.abs() - coupling_hz.abs() / MAX_COUPLING_TO_GAP;
-        out.margin_hz = out.margin_hz.min(spare);
+        if spare < out.margin_hz {
+            out.margin_hz = spare;
+            out.tightest = Some(pair);
+        }
         spare < 0.0
     };
     for &(a, b) in layout.couplers() {
@@ -338,7 +345,7 @@ pub fn check(layout: &Layout, spec: &ChipSpec, frequencies_hz: &[f64]) -> Result
             (Levels::SecondOfFirst, delta + alpha),
             (Levels::SecondOfSecond, delta - alpha),
         ] {
-            if gap(&mut out, gap_hz, g) {
+            if gap(&mut out, (a, b), gap_hz, g) {
                 out.collisions.push(Collision::Coupled {
                     a,
                     b,
@@ -378,7 +385,7 @@ pub fn check(layout: &Layout, spec: &ChipSpec, frequencies_hz: &[f64]) -> Result
         if !coupling_hz.is_finite() {
             continue;
         }
-        if gap(&mut out, fa - fb, coupling_hz) {
+        if gap(&mut out, (a, b), fa - fb, coupling_hz) {
             out.collisions.push(Collision::ThroughNeighbours {
                 a,
                 b,
@@ -494,15 +501,29 @@ pub fn fabrication_yield(
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
     let mut working = 0;
     for _ in 0..samples {
-        let made: Vec<f64> = frequencies_hz
-            .iter()
-            .map(|f| f + scatter_hz * gaussian(&mut rng))
-            .collect();
+        let made = scattered(frequencies_hz, scatter_hz, &mut rng);
         if check(layout, spec, &made)?.collisions.is_empty() {
             working += 1;
         }
     }
     Ok(working as f64 / samples as f64)
+}
+
+/// One chip as made: each qubit's frequency off its plan by a Gaussian of spread `scatter_hz`,
+/// the draws from `seed`. The chips [`fabrication_yield`] counts are made the same way. Errors if
+/// `scatter_hz` is negative or not finite.
+pub fn made(frequencies_hz: &[f64], scatter_hz: f64, seed: u64) -> Result<Vec<f64>, Error> {
+    crate::error::within("scatter_hz", scatter_hz, 0.0, f64::MAX)?;
+    let mut rng = ChaCha8Rng::seed_from_u64(seed);
+    Ok(scattered(frequencies_hz, scatter_hz, &mut rng))
+}
+
+/// Each frequency plus `scatter_hz` times a standard Gaussian draw.
+fn scattered(frequencies_hz: &[f64], scatter_hz: f64, rng: &mut ChaCha8Rng) -> Vec<f64> {
+    frequencies_hz
+        .iter()
+        .map(|f| f + scatter_hz * gaussian(rng))
+        .collect()
 }
 
 /// A standard Gaussian draw, by Box–Muller. See the module documentation.

@@ -79,3 +79,24 @@ pub const GHZ_WAIT_S: f64 = 5e-6;
 ///
 /// **If it changes:** the coherence at every size changes as `e^(−n·t/T2)` says.
 pub const GHZ_T2_S: f64 = 100e-6;
+
+/// How far off each qubit's frequency is made, as the spread of a Gaussian, when `--chip`
+/// reports a design's yield; in hertz.
+///
+/// **Why this value:** fixed-frequency transmons land within a few tens of megahertz of their
+/// target once made, set by how evenly their junctions are made; 20 MHz is a middling chip.
+///
+/// **Used by:** `run.rs` (`--chip`), the yield it prints.
+///
+/// **If it changes:** the yield printed changes; nothing else does (the plan is the same).
+pub const CHIP_SCATTER_HZ: f64 = 20e6;
+
+/// How many chips are made, in simulation, to estimate a design's yield.
+///
+/// **Why this value:** a fraction from `N` samples has a standard error of at most
+/// `0.5/√N`, about 0.011 at 2000, fine enough to tell shapes apart; it takes milliseconds.
+///
+/// **Used by:** `run.rs` (`--chip`).
+///
+/// **If it changes:** more is steadier and slower, fewer the reverse.
+pub const CHIP_YIELD_SAMPLES: usize = 2000;

@@ -1,19 +1,23 @@
-//! The hardware a program runs on: no noise at all, or a typical superconducting chip, wired
-//! every pair to every pair or in a line.
+//! The hardware a program runs on: no noise at all, a typical superconducting chip wired every
+//! pair to every pair or in a line, or a chip designed in the lab's design window.
 //!
 //! The lab offers presets, not a device editor: a choice between the ideal computation and a
 //! realistic one shows what noise does to a program, which is the lesson. The chip in a line shows
 //! what the wiring does: it runs only `rz`, `rx` and `cz`, and only between neighbours, as a real
 //! chip does, so a program is fitted to it first ([`quantum_sim::transpile`]). The numbers are in
-//! [`crate::constants`] and documented there.
+//! [`crate::constants`] and documented there. The designed chip is the one the design window draws
+//! ([`crate::chip_design`]), large enough for the program: its qubits' frequencies, and so their
+//! `ZZ` couplings and thermal populations, come from its frequency plan.
 
 use std::collections::HashMap;
 
+use quantum_sim::chip::{design, Layout};
 use quantum_sim::physics::excited_population;
 use quantum_sim::{
     Device, Error, GateKind, GateSpec, Link, NoiseModel, QubitSpec, ReadoutError, Relaxation,
 };
 
+use crate::chip_design::ChipSettings;
 use crate::constants::{
     SC_FREQUENCY_HZ, SC_MEASURE_S, SC_NEIGHBOUR_ZZ_RAD_S, SC_ONE_QUBIT_GATE_S,
     SC_ONE_QUBIT_INFIDELITY, SC_READ_FLIP_FROM_0, SC_READ_FLIP_FROM_1, SC_RESET_ERROR, SC_RESET_S,
@@ -21,7 +25,7 @@ use crate::constants::{
 };
 
 /// Which hardware a run simulates.
-#[derive(Debug, Default, Copy, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Copy, Clone, PartialEq)]
 pub enum DevicePreset {
     /// No noise: the computation exactly as written.
     #[default]
@@ -32,10 +36,14 @@ pub enum DevicePreset {
     /// The same chip with its qubits in a line, running only its native gates: programs are
     /// fitted to it before they run.
     Line,
+    /// A chip designed with these settings ([`crate::chip_design`]), the smallest of its shape
+    /// with room for the program, running only `rz`, `rx` and `cz`: programs are fitted to it.
+    Designed(ChipSettings),
 }
 
 impl DevicePreset {
-    /// Every preset, in the order the lab lists them.
+    /// The presets with nothing to choose, in the order the lab lists them; the designed chip
+    /// comes after them, with the design window's settings.
     pub const ALL: [Self; 3] = [Self::Ideal, Self::Superconducting, Self::Line];
 
     /// The preset's name in the lab.
@@ -44,6 +52,7 @@ impl DevicePreset {
             Self::Ideal => "Ideal (no noise)",
             Self::Superconducting => "Superconducting chip",
             Self::Line => "Superconducting chip in a line",
+            Self::Designed(_) => "Designed chip",
         }
     }
 
@@ -62,12 +71,27 @@ impl DevicePreset {
                  neighbours only, and only rz (free), rx and cz. Each program is placed, routed \
                  with swaps and rewritten in those gates before it runs."
             }
+            Self::Designed(_) => {
+                "The chip drawn in the Chip design window, as large as the program needs: each 
+                 qubit at its planned frequency, so its coupling to its neighbours comes from the 
+                 plan. Programs are fitted to it as to the chip in a line."
+            }
         }
     }
 
     /// Whether a program must be fitted to the device ([`quantum_sim::transpile`]) before it runs.
     pub fn fits(self) -> bool {
-        self == Self::Line
+        matches!(self, Self::Line | Self::Designed(_))
+    }
+
+    /// The chip's layout for `num_qubits`, for a device that fits programs; `None` for the others,
+    /// whose qubits are all linked.
+    pub fn layout(self, num_qubits: usize) -> Result<Option<Layout>, Error> {
+        match self {
+            Self::Line => Layout::line(num_qubits).map(Some),
+            Self::Designed(settings) => settings.layout(num_qubits).map(Some),
+            _ => Ok(None),
+        }
     }
 
     /// The device for `num_qubits` qubits, or `None` for [`DevicePreset::Ideal`].
@@ -79,8 +103,13 @@ impl DevicePreset {
     /// by shifting later pulses' phases, so it takes no time and adds no error), `rx` with the
     /// one-qubit numbers and `cz` with the two-qubit ones.
     pub fn device(self, num_qubits: usize) -> Result<Option<Device>, Error> {
-        if self == Self::Ideal {
-            return Ok(None);
+        match self {
+            Self::Ideal => return Ok(None),
+            Self::Designed(settings) => {
+                let spec = settings.spec()?;
+                return design(settings.layout(num_qubits)?, &spec).map(|d| Some(d.device));
+            }
+            _ => {}
         }
         let qubit = QubitSpec {
             relaxation: Relaxation::new(

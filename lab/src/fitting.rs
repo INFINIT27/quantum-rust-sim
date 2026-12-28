@@ -1,5 +1,6 @@
-//! A program fitted to the chip in a line: the circuit that actually runs, drawn, with where each
-//! qubit went and what the fitting cost.
+//! A program fitted to a chip that runs only its native gates (the chip in a line, or a designed
+//! chip): the circuit that actually runs, drawn, with where each qubit went and what the fitting
+//! cost.
 //!
 //! The back-end ([`quantum_sim::transpile`]) places the program's qubits on the chip, adds swaps
 //! where two that must interact are not neighbours, rewrites every gate in `rz`, `rx` and `cz`, and
@@ -8,9 +9,11 @@
 //! how much of the run survives them.
 
 use lang::Compiled;
+use quantum_sim::chip::Layout;
 use quantum_sim::lang;
 use quantum_sim::noise::no_error_probability;
 use quantum_sim::transpile::{transpile, Transpiled};
+use quantum_sim::{Device, NoiseModel};
 
 use crate::device::DevicePreset;
 use crate::diagram::Diagram;
@@ -28,6 +31,10 @@ pub struct Fit {
     pub predicted: f64,
     /// Each program qubit's name, by index.
     pub qubit_names: Vec<String>,
+    /// The chip's layout: where each physical qubit sits and which are coupled.
+    pub layout: Layout,
+    /// The device the program was fitted to, which a run of the fitted circuit uses.
+    pub device: Device,
 }
 
 impl Fit {
@@ -51,7 +58,7 @@ impl Fit {
             self.transpiled.swaps,
         );
         format!(
-            "Fitted to the line: {swaps} swap(s); two-qubit gates {} → {}, one-qubit {} → {} \
+            "Fitted to the chip: {swaps} swap(s); two-qubit gates {} → {}, one-qubit {} → {} \
              ({} of them free turns about Z), depth {} → {}. Predicted P(no error) {:.3}.",
             b.two_qubit,
             a.two_qubit,
@@ -77,7 +84,11 @@ pub fn fit(compiled: &Compiled, device: DevicePreset) -> Result<Option<Fit>, Str
         .device(n)
         .map_err(|e| e.to_string())?
         .expect("a device that fits programs is a chip");
-    let model = device.noise_model(n).map_err(|e| e.to_string())?;
+    let model = NoiseModel::for_device(chip.clone()).map_err(|e| e.to_string())?;
+    let layout = device
+        .layout(n)
+        .map_err(|e| e.to_string())?
+        .expect("a device that fits programs has a layout");
     let transpiled = transpile(&compiled.circuit, &chip).map_err(|e| e.to_string())?;
     let program = model
         .compile(&transpiled.circuit)
@@ -87,6 +98,8 @@ pub fn fit(compiled: &Compiled, device: DevicePreset) -> Result<Option<Fit>, Str
         predicted: no_error_probability(&program),
         transpiled,
         qubit_names: compiled.qubit_names.clone(),
+        layout,
+        device: chip,
     };
     let labels = fit.wire_labels();
     fit.diagram.wires[..labels.len()].clone_from_slice(&labels);

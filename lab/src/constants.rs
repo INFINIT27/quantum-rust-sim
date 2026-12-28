@@ -696,3 +696,98 @@ pub const CHIP_QUBIT_RADIUS_PX: f32 = 16.0;
 ///
 /// **If you change it.** Smaller crowds the names; larger makes long lines scroll sooner.
 pub const CHIP_QUBIT_SPACING_PX: f32 = 72.0;
+
+/// The qubits the design window asks for when it opens.
+///
+/// **Why this value.** A heavy hexagon of 12 is two chains with a bridge between them, the
+/// smallest that shows the shape's loop of twelve; every shape of 12 draws in the window at once.
+///
+/// **Used by.** [`crate::chip_design::ChipSettings::default`].
+///
+/// **If you change it.** Only the chip shown when the window opens changes.
+pub const CHIP_DESIGN_DEFAULT_QUBITS: usize = 12;
+
+/// The most qubits the design window's slider offers.
+///
+/// **Why this value.** The library's largest state is 30 qubits, and a grid of 30 is the largest a
+/// program could run on; 40 also shows a heavy hexagon of three chains, and a plan of 40 takes a
+/// fraction of a second, quick enough to follow a slider.
+///
+/// **Used by.** [`crate::app`], the design window's qubit slider.
+///
+/// **If you change it.** Larger grids take longer to plan as the slider moves.
+pub const CHIP_DESIGN_MAX_QUBITS: usize = 40;
+
+/// How far off each frequency is made, as a Gaussian's spread, when the design window opens; in
+/// hertz.
+///
+/// **Why this value.** Fixed-frequency transmons land within a few tens of megahertz of their
+/// target; 20 MHz is a middling chip, the same as the runner's `--chip` reports.
+///
+/// **Used by.** [`crate::chip_design::ChipSettings::default`].
+///
+/// **If you change it.** Only the yield first shown changes; the window's slider moves it.
+pub const CHIP_DESIGN_SCATTER_HZ: f64 = 20e6;
+
+/// How many chips are made, in simulation, for the design window's yield.
+///
+/// **Why this value.** A fraction from `N` samples has a standard error of at most `0.5/√N`,
+/// about 0.016 at 1000, fine enough to compare designs; 1000 checks of a 40-qubit chip take a few
+/// milliseconds, so the yield follows a slider.
+///
+/// **Used by.** [`crate::chip_design::design_view`].
+///
+/// **If you change it.** More is steadier and slower to follow a slider.
+pub const CHIP_DESIGN_YIELD_SAMPLES: usize = 1000;
+
+/// The seed of the chips made for the design window's yield.
+///
+/// **Why this value.** Any fixed seed: the same design always shows the same yield, so a change
+/// in it comes from the design, not from the draws.
+///
+/// **Used by.** [`crate::chip_design::design_view`].
+///
+/// **If you change it.** Each yield moves by about its standard error.
+pub const CHIP_DESIGN_YIELD_SEED: u64 = 2026;
+
+/// The ranges of the design window's sliders: the band's edges (hertz), the anharmonicity
+/// (hertz), the couplers' exchange rate (hertz), the `ZZ` budget (hertz) and the scatter
+/// (hertz), each as `[lowest, highest]`.
+///
+/// **Why these values.** Each spans what transmon chips are designed with and somewhat past it,
+/// so moving a slider to an end shows what goes wrong there (a narrow band with no room, a
+/// coupling so strong that no plan meets the budget), without values that leave the physics the
+/// plan rests on (an anharmonicity near zero, where the qubit is no longer two levels apart from
+/// the rest).
+///
+/// **Used by.** [`crate::app`], the design window.
+///
+/// **If you change it.** Only the sliders' reach changes.
+pub const CHIP_DESIGN_BAND_RANGE_HZ: [f64; 2] = [4.0e9, 6.0e9];
+/// See [`CHIP_DESIGN_BAND_RANGE_HZ`].
+pub const CHIP_DESIGN_ANHARMONICITY_RANGE_HZ: [f64; 2] = [-500e6, -100e6];
+/// See [`CHIP_DESIGN_BAND_RANGE_HZ`].
+pub const CHIP_DESIGN_EXCHANGE_RANGE_HZ: [f64; 2] = [0.5e6, 5e6];
+/// See [`CHIP_DESIGN_BAND_RANGE_HZ`].
+pub const CHIP_DESIGN_ZZ_BUDGET_RANGE_HZ: [f64; 2] = [10e3, 300e3];
+/// See [`CHIP_DESIGN_BAND_RANGE_HZ`].
+pub const CHIP_DESIGN_SCATTER_RANGE_HZ: [f64; 2] = [0.0, 80e6];
+
+/// The distance between neighbouring qubits' centres in the design window's drawing.
+///
+/// **Why this value.** Room between two qubits for the coupler's `ZZ` label, and below each for
+/// its frequency, without either reaching the next row of a grid.
+///
+/// **Used by.** [`crate::app`], the design window.
+///
+/// **If you change it.** Smaller crowds the labels; larger makes big chips scroll.
+pub const CHIP_DESIGN_SPACING_PX: f32 = 96.0;
+
+/// The radius of a qubit in the design window's drawing.
+///
+/// **Why this value.** Room for `Q39` inside it at the window's font size.
+///
+/// **Used by.** [`crate::app`], the design window.
+///
+/// **If you change it.** Keep it well under half of [`CHIP_DESIGN_SPACING_PX`].
+pub const CHIP_DESIGN_QUBIT_RADIUS_PX: f32 = 18.0;

@@ -58,6 +58,16 @@ workspace's GPU engine (`../gpu/`), whose `wgpu` is the version the window toolk
     swaps, gates and depth before and after, and the predicted chance of a run with no error.
     Grover's search there: 46 swaps, 102 two-qubit gates become 246, and the marked item is
     nearly lost in the noise.
+  - **Chip design** (a toolbar button) opens a window that designs a chip as a layout tool shows a
+    silicon design. Choose a shape (line, ring, grid, heavy hexagon) and size, and the figures:
+    the frequency band, the anharmonicity, the coupling `g`, the `ZZ` budget and how far off a
+    made chip may be. The window draws the chip: each qubit where it sits, shaded from blue (the
+    bottom of the band) to orange (the top) with its frequency, each coupler with its `ZZ` in kHz,
+    and the pair that sets the margin in yellow. It says the margin before the nearest collision,
+    the worst `ZZ` and the yield. "Make a chip" draws one chip as made, off its plan by the
+    scatter, with its collisions in red. "Run programs on this chip" selects it as the device
+    ("Designed chip"): programs are fitted to it, as large as they need, and run on it, and
+    changing the figures changes the chip they run on.
   - **Experiment:** what the program is about, from its lines starting with `##` (comments to the
     language), in larger text; under it, folded, "How it works", the `#` comment at the top of
     the program; and after a run, each outcome read as one whole number per bit register.
