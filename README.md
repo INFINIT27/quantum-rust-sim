@@ -16,6 +16,8 @@ distribution.
   `main` through pull requests, and GitHub runs the checks on each one
   ([`.github/workflows/rust.yml`](.github/workflows/rust.yml)).
 
+https://github.com/user-attachments/assets/8589a553-74c8-43a8-b51c-eda872665403
+
 ## Use
 
 Rust, with the toolchain pinned in `rust-toolchain.toml` (installed by `cargo` on first use).
